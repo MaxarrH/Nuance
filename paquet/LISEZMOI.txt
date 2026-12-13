@@ -1,0 +1,80 @@
+NUANCE 1.3 - GTA VI (Xbox Series) sur PC avec VODKA, réglé pour TON ordinateur
+==============================================================================
+
+CE QUE C'EST
+  Nuance est un lanceur. Le jeu tourne avec VODKA (de skuza, logiciel libre GPL-3 :
+  https://github.com/skuza-oss/vodka), la couche de compatibilité que Nuance lance. Nuance choisit des
+  réglages SÛRS pour ton PC, puis les ajuste après chaque partie.
+  Nuance lance aussi les builds larp (compatibilité) : un dossier larp de ton PC, ou le larp intégré
+  d'une ancienne installation de Nuance (dossier bin\larp.exe), qui marche comme avant.
+  Ce paquet ne contient ni le jeu, ni VODKA, ni aucun fichier NVIDIA ou Microsoft.
+
+POUR JOUER
+  1. Double-clic sur Nuance.exe : la fenêtre Nuance s'ouvre.
+     Si Windows affiche « Windows a protégé votre ordinateur » : Nuance.exe n'est pas signé par une
+     entreprise. Clique « Informations complémentaires » puis « Exécuter quand même ».
+  2. Nuance cherche VODKA tout seul (à côté de Nuance, sur le Bureau, dans Documents et Téléchargements)
+     et prend le plus récent. Il n'en trouve pas ? Il affiche « Nuance utilise VODKA » :
+       - « Télécharger VODKA » ouvre la page officielle de VODKA sur GitHub (Nuance ne télécharge rien
+         lui-même ici). Décompresse VODKA où tu veux.
+       - « Choisir mon dossier VODKA » : choisis le dossier qui contient vodka.exe.
+  3. Si le dossier du jeu n'est pas connu : lien « changer » en bas à gauche, puis choisis le dossier
+     qui contient game_scarlett_master.exe (ta propre copie du jeu).
+  4. Appuie sur JOUER. S'il manque à VODKA des fichiers officiels (voir plus bas), Nuance te demande
+     d'abord ton accord.
+  La toute première partie prépare les shaders : cela peut être long, UNE SEULE FOIS. Ne ferme pas.
+
+LES FICHIERS OFFICIELS DE VODKA
+  À côté de vodka.exe, VODKA a besoin de :
+    D3D12\D3D12Core.dll   Microsoft Direct3D 12 Agility SDK 1.620.2 (paquet officiel sur api.nuget.org)
+    dlss\, streamline\    carte NVIDIA seulement : DLSS 310.9.16 (github.com/NVIDIA/DLSS) et
+                          Streamline 2.14.16 (github.com/NVIDIA-RTX/Streamline)
+  S'ils manquent, Nuance affiche UNE demande avec la liste des fichiers, leurs sites et la taille totale
+  (environ 117 Mo sur NVIDIA s'il manque tout, environ 5 Mo pour D3D12 seul). Si tu dis Oui, il les
+  télécharge chez leur éditeur et vérifie l'empreinte SHA-256 de chacun (les mêmes que celles de VODKA).
+  Au moindre écart, rien n'est gardé. Un fichier déjà là n'est jamais remplacé.
+  Nuance ne télécharge jamais rien de non officiel (ni MFG-Unlocker, ni dlssg_sm86, ni OptiScaler).
+
+LA FENÊTRE NUANCE
+  Moteur        : en haut à droite, ce que JOUER va lancer. Clique dessus pour en changer : VODKA d'abord
+                  (« ★ conseillé » sur le plus récent), puis les autres larp de ton PC (« compatibilité larp »).
+  Réglé par Nuance (VODKA, par défaut) :
+                  - Nuance écrit dans son settings.ini la valeur sûre pour ton PC (mode DLSS/FSR, textures,
+                    ombres, distance d'affichage ; l'upscaler et la limite de 30 images/s seulement s'ils
+                    n'étaient pas déjà choisis), puis l'ajuste après chaque partie.
+                  - Au lancement, il lui donne sa résolution de sortie (par exemple 2560 x 1440 sur un écran
+                    1440p), son modèle DLSS (L sur RTX 40/50, K sur RTX 20/30, aucun ailleurs) et la console
+                    (Xbox Series X ou S). Ces valeurs passent avant celles d'un launcher-config.json de VODKA.
+                  - Sa génération d'images et son Reflex restent les siens. Sur RTX 40/50, jamais
+                    MFG-Unlocker (la génération d'images DLSS y existe déjà).
+                  - Une copie de ses réglages d'origine est gardée (settings.ini.avant-nuance).
+                  « Rendre ses réglages » : Nuance arrête de le régler (et remet la copie si tu veux). Ce
+                  choix est gardé ; « Régler avec Nuance » le reprend.
+  Non réglé     : VODKA est lancé avec ses propres réglages et son launcher-config.json s'il en a un.
+  Ton PC        : ce que Nuance a trouvé (carte, processeur, mémoire, écran, disque).
+  Qualité       : 8 crans, de « Très fluide » à « Maximum ». L'étoile ★ = recommandé pour ton PC.
+                  Recommandé = VALEUR SÛRE, avec une marge pour les cartes qui n'ont pas été mesurées.
+  Dernière partie : après chaque partie (au moins 3 minutes dans le monde), Nuance dit si c'était fluide.
+                  En mode recommandé, si ça a ralenti, il redescend d'un cran tout seul.
+                  Il ne monte JAMAIS tout seul, sauf si tu coches la case.
+  Importer des sauvegardes : copie les sauvegardes d'un autre dossier dans le moteur choisi ; les tiennes
+                  sont d'abord mises de côté dans « sauvegardes-gardees ».
+  Bilan détaillé : tout ce que Nuance a mesuré et décidé.
+  FR | EN       : la langue de la fenêtre.
+
+CE QUE NUANCE NE FAIT JAMAIS
+  Il ne touche ni à Windows, ni au BIOS, ni aux pilotes.
+  Il lance seulement vodka.exe, JAMAIS vodka-launcher.exe (sa page « PC Setup » modifie Windows).
+  Il écrit dans son propre dossier, dans le settings.ini de VODKA quand il le règle (copie gardée), et
+  dans le dossier de VODKA seulement les fichiers officiels que tu as acceptés.
+
+UNE ANCIENNE INSTALLATION DE NUANCE (avec bin\larp.exe)
+  Mets le nouveau Nuance.exe à la place de l'ancien (ou laisse Nuance se mettre à jour) : « Nuance
+  (intégré) » reste là et marche comme avant, VODKA et les autres larp restent dans la liste.
+
+SI ÇA NE VA PAS
+  Envoie à celui qui t'a donné Nuance : le Bilan détaillé (bouton en bas) et logs\play.log du dossier de VODKA.
+
+LICENCE
+  Nuance : GPL-3.0-or-later (LICENSE.txt). VODKA : GPL-3, de skuza (https://github.com/skuza-oss/vodka).
+  Les fichiers NVIDIA et Microsoft téléchargés restent sous la licence de leur éditeur, fournie avec eux.

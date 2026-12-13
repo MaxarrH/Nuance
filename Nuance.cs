@@ -1,5 +1,7 @@
-﻿// Nuance.exe : le lanceur de GTA VI sur PC (build LarpMH). Fenêtre WPF ; la logique (détection, réglage sûr,
-// ajustement après chaque partie) reste dans bin\adaptatif.ps1, lancé sans aucune console visible.
+﻿// Nuance.exe : le lanceur de GTA VI sur PC. Moteur principal : VODKA (skuza, GPL-3), lancé avec les réglages sûrs de
+// Nuance ; un larp (le build LarpMH intégré dans bin\ s'il est là, ou un autre dossier larp) se lance toujours.
+// Fenêtre WPF ; la logique (détection, réglage sûr, ajustement après chaque partie) reste dans bin\adaptatif.ps1,
+// lancé sans aucune console visible.
 // Compilé avec le compilateur C# de .NET Framework 4.8 inclus dans Windows (build.cmd) : rien à installer.
 using System;
 using System.Collections.Generic;
@@ -28,8 +30,8 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Nuance")]
 [assembly: AssemblyCompany("LarpMH")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later (larp / LarpMH)")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace Nuance
 {
@@ -66,8 +68,23 @@ namespace Nuance
                     return BitConverter.ToString(md5.ComputeHash(Encoding.UTF8.GetBytes(Ext.ToLowerInvariant()))).Replace("-", "").Substring(0, 12).ToLowerInvariant();
             }
         }
-        bool ExtManaged { get { return Ext != null && File.Exists(Path.Combine(ExtDir, ExtId + ".regle")); } }
-        string ExtArgs { get { return " -Externe -DossierDonnees " + Quote(DataOf(Ext)) + " -EtatFichier " + Quote(Path.Combine(ExtDir, ExtId + ".json")) + " -Partie " + Quote(LogOf(Ext)); } }   // processeur et écran lus directement dans Windows (instantané), donnés au script
+        // Sans larp intégré (Nuance 1.3 : VODKA est le moteur principal), un VODKA est réglé par Nuance par défaut, sauf si
+        // le joueur l'a refusé (« Rendre ses réglages » : drapeau <id>.libre). Avec un larp intégré : seulement sur demande, comme avant.
+        bool ExtManaged
+        {
+            get
+            {
+                if (Ext == null) return false;
+                if (File.Exists(Path.Combine(ExtDir, ExtId + ".regle"))) return true;
+                return !Builtin && IsVodka(Ext) && !File.Exists(Path.Combine(ExtDir, ExtId + ".libre"));
+            }
+        }
+        string ExtArgs { get { return " -Externe -DossierDonnees " + Quote(DataOf(Ext)) + " -EtatFichier " + Quote(Path.Combine(ExtDir, ExtId + ".json")) + " -Partie " + Quote(LogOf(Ext)) + (IsVodka(Ext) ? " -Vodka" : ""); } }   // processeur et écran lus directement dans Windows (instantané), donnés au script
+        // Larp intégré (bin\larp.exe, ou bin\amd\larp.exe du build AMD) : absent du paquet de Nuance 1.3, présent dans les anciennes installations
+        bool Builtin;
+        // Essais : --capture-sans-moteur (premier écran sans VODKA), --test-moteur (quel VODKA serait pris), --test-runtimes
+        bool NoEngineTest;
+        string TestMoteur, TestRuntimes, RtOverride, TestLancement;
         int Level;
         bool Loading;
         Process Game;
@@ -111,8 +128,22 @@ namespace Nuance
         // Textes fixes des fenêtres (nuance.xaml, ChoixXaml) : français -> anglais. Le français n'est jamais modifié.
         static readonly Dictionary<string, string> XamlEn = new Dictionary<string, string> {
             { "GTA VI sur PC, réglé pour ton ordinateur", "GTA VI on PC, tuned for your computer" },
-            { "Changer de larp", "Change larp" },
-            { "LARP UTILISÉ", "LARP IN USE" },
+            { "Changer de moteur", "Change engine" },
+            { "MOTEUR", "ENGINE" },
+            // premier écran sans moteur
+            { "Nuance utilise VODKA", "Nuance uses VODKA" },
+            { "VODKA (de skuza, logiciel libre GPL-3) fait tourner le jeu. Nuance le lance avec des réglages sûrs pour ton PC, ajustés après chaque partie.",
+              "VODKA (by skuza, free software, GPL-3) runs the game. Nuance launches it with safe settings for your PC, adjusted after each session." },
+            { "Aucun dossier VODKA trouvé sur ce PC (à côté de Nuance, sur le Bureau, dans Documents ou Téléchargements).",
+              "No VODKA folder found on this PC (next to Nuance, on the Desktop, in Documents or Downloads)." },
+            { "1. Télécharge VODKA sur sa page officielle (GitHub) et décompresse-le où tu veux.\n2. Choisis son dossier : celui qui contient vodka.exe.",
+              "1. Download VODKA from its official page (GitHub) and unzip it wherever you like.\n2. Choose its folder: the one that contains vodka.exe." },
+            { "Nuance lance seulement vodka.exe, jamais vodka-launcher.exe. S'il manque des fichiers officiels (Microsoft, NVIDIA), Nuance te demande avant de les télécharger et vérifie chacun.",
+              "Nuance only launches vodka.exe, never vodka-launcher.exe. If official files (Microsoft, NVIDIA) are missing, Nuance asks you before downloading them and checks each one." },
+            { "Télécharger VODKA", "Download VODKA" },
+            { "Ouvre la page officielle de VODKA sur GitHub (Nuance ne télécharge rien ici)", "Opens VODKA's official page on GitHub (Nuance downloads nothing here)" },
+            { "Choisir mon dossier VODKA", "Choose my VODKA folder" },
+            { "ou lancer un autre larp (compatibilité)…", "or launch another larp (compatibility)…" },
             { "   ·   changer ▾", "   ·   change ▾" },
             { "Nuance (intégré)", "Nuance (built-in)" },
             { "build LarpMH · base v1.3.0", "LarpMH build · base v1.3.0" },
@@ -211,7 +242,13 @@ namespace Nuance
                 if (args[i] == "--capture-bascule") { Capture = args[i + 1]; CaptureBascule = true; LangueForcee = true; }   // change de langue sur place (FR <-> EN) avant la capture
                 if (args[i] == "--capture-choix-lancer") { CaptureChoix = args[i + 1]; CaptureLancer = true; }
                 if (args[i] == "--simuler-autre-larp") Ext = args[i + 1];
+                if (args[i] == "--capture-sans-moteur") { Capture = args[i + 1]; NoEngineTest = true; }   // premier écran « Nuance utilise VODKA » (aucun VODKA cherché)
+                if (args[i] == "--test-moteur") TestMoteur = args[i + 1];       // écrit les VODKA trouvés (le premier = celui qui serait pris), puis quitte
+                if (args[i] == "--test-runtimes") TestRuntimes = args[i + 1];   // "<dossier VODKA>|<nvidia oui/non>|<rapport>" : télécharge ce qui manque, puis quitte
+                if (args[i] == "--test-runtimes-source") RtOverride = args[i + 1];   // essai : autre adresse pour les téléchargements (fausse adresse, serveur local)
+                if (args[i] == "--test-lancement") TestLancement = args[i + 1];   // écrit la ligne de lancement de l'autre larp/VODKA, essayée avec -Montrer, puis quitte
             }
+            Builtin = File.Exists(Path.Combine(Bin, "larp.exe")) || File.Exists(Path.Combine(Bin, @"amd\larp.exe"));
             HwArgs = ReadHwArgs();
             try
             {
@@ -238,6 +275,32 @@ namespace Nuance
                     var l = await Task.Run(() => FindOldLarps());
                     var lines = l.Select(d => d + " | " + BuildLine(d) + " | cache " + Go(DirSize(CacheOf(d))) + " (" + CacheOf(d) + ") | sauvegardes " + Directory.Exists(Path.Combine(DataOf(d), @"7952987A\saves")) + " | jeu " + GameOf(d)).ToList();
                     File.WriteAllLines(TestAncien, lines, new UTF8Encoding(true));
+                    Win.Close(); return;
+                }
+                if (TestMoteur != null)
+                {
+                    // Vérification sans clic : les VODKA trouvés, dans l'ordre (le premier serait pris), puis quitte. Rien n'est écrit ailleurs.
+                    var l = await Task.Run(() => VodkasByNewest(FindOldLarps()));
+                    var lines = new List<string> { "larp integre : " + Builtin, "larp-choisi.txt : " + (Ext ?? "(aucun)") };
+                    lines.AddRange(l.Select(d => d + " | " + BuildLine(d) + " | vodka.exe du " + File.GetLastWriteTime(RunnerOf(d)).ToString("yyyy-MM-dd HH:mm")));
+                    lines.Add("pris au demarrage : " + (Ext != null ? "(celui de larp-choisi.txt)" : Builtin ? "(Nuance integre)" : l.Count > 0 ? l[0] : "aucun : premier ecran « Nuance utilise VODKA »"));
+                    File.WriteAllLines(TestMoteur, lines, new UTF8Encoding(true));
+                    Win.Close(); return;
+                }
+                if (TestRuntimes != null)
+                {
+                    // Vérification : fichiers officiels manquants d'un dossier VODKA (D3D12, et DLSS/Streamline si nvidia=oui), puis quitte.
+                    var a = TestRuntimes.Split('|');
+                    var lines = new List<string>();
+                    var before = Directory.Exists(a[0]) ? Directory.GetFiles(a[0], "*", SearchOption.AllDirectories).Length : 0;
+                    var miss = VodkaMissing(a[0], a[1] == "oui");
+                    lines.Add("manquants : " + string.Join(", ", miss.Select(f => f.Dest)) + " (" + Mo(miss.Sum(f => f.Size)) + ")");
+                    lines.Add("sources : " + string.Join(", ", miss.Select(f => SiteOf(f)).Distinct()));
+                    if (miss.Count > 0) lines.Add("--- message d'accord montre au joueur (Oui / Non) :\r\n" + RuntimesAsk(miss, a[0]).Replace("\n", "\r\n") + "\r\n---");
+                    string why = miss.Count == 0 ? null : await GetRuntimes(a[0], miss, t => lines.Add("  " + t));
+                    var after = Directory.Exists(a[0]) ? Directory.GetFiles(a[0], "*", SearchOption.AllDirectories).Length : 0;
+                    lines.Add("resultat : " + (why ?? "OK") + " ; fichiers dans le dossier : " + before + " avant, " + after + " apres ; encore manquants : " + VodkaMissing(a[0], a[1] == "oui").Count);
+                    File.WriteAllLines(a[2], lines, new UTF8Encoding(true));
                     Win.Close(); return;
                 }
                 if (TestNvidia != null)
@@ -280,7 +343,27 @@ namespace Nuance
                 }
                 var clock = Stopwatch.StartNew();
                 if (Capture == null) StartBar();
+                // Pas de larp choisi et pas de larp intégré : le VODKA le plus récent trouvé sur le PC devient le moteur (gardé
+                // dans larp-choisi.txt, sauf pendant un essai). Aucun : premier écran « Nuance utilise VODKA ».
+                if (Ext == null && !Builtin && !NoEngineTest)
+                {
+                    var v = (await Task.Run(() => VodkasByNewest(FindOldLarps()))).FirstOrDefault();
+                    if (v != null)
+                    {
+                        Ext = v;
+                        if (Capture == null) try { File.WriteAllText(Path.Combine(Here, "larp-choisi.txt"), v, new UTF8Encoding(false)); } catch { }
+                    }
+                }
                 await Refresh();
+                if (TestLancement != null && Ext != null)
+                {
+                    // Vérification sans jeu : la ligne que JOUER donnerait à lancer-autre.ps1, essayée avec -Montrer (rien n'est lancé), puis quitte
+                    string cmd = await ExtLaunchCmd();
+                    string sortie = cmd.Contains("lancer-autre.ps1") ? RunHidden(Ps, cmd + " -Montrer", Ext) : "(lanceur propre de ce larp : pas d'essai)";
+                    File.WriteAllText(TestLancement, "regle par Nuance (ExtManaged) : " + ExtManaged + "\r\npowershell " + cmd + "\r\n\r\n" + sortie, new UTF8Encoding(true));
+                    Win.Close(); return;
+                }
+                if (Ext == null && !Builtin) ShowNoEngine();
                 if (Capture != null)
                 {
                     E<Grid>("Splash").Visibility = Visibility.Collapsed;
@@ -296,7 +379,7 @@ namespace Nuance
                 await CheckUpdate();   // mise à jour disponible ? (rien n'est installé sans un clic)
                 if (fam0 == "rtx30" || fam0 == "rtx20") { MfgFound = await Task.Run(() => FindMfgDll(FindOldLarps())); PaintMfg(); }
             };
-            if (Capture != null || TestAncien != null || TestReprise != null || CaptureSplash != null || CaptureChoix != null) { Win.WindowStartupLocation = WindowStartupLocation.Manual; Win.Left = -3000; Win.Top = 0; Win.ShowActivated = false; Win.ShowInTaskbar = false; }
+            if (Capture != null || TestAncien != null || TestReprise != null || CaptureSplash != null || CaptureChoix != null || TestMoteur != null || TestRuntimes != null || TestLancement != null) { Win.WindowStartupLocation = WindowStartupLocation.Manual; Win.Left = -3000; Win.Top = 0; Win.ShowActivated = false; Win.ShowInTaskbar = false; }
         }
 
         // ------------------------------------------------------------ matériel lu directement (sans WMI, qui prend ~1 s)
@@ -313,6 +396,13 @@ namespace Nuance
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string dev, int mode, ref DEVMODE dm);
         [StructLayout(LayoutKind.Sequential)] struct SLPI { public UIntPtr Mask; public int Relationship; public long A; public long B; }
         [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetLogicalProcessorInformation(IntPtr buffer, ref uint length);
+        // Mémoire virtuelle de Windows (RAM + fichier d'échange) : lecture seule, Nuance ne touche jamais au fichier d'échange
+        [StructLayout(LayoutKind.Sequential)] struct PERFORMANCE_INFORMATION
+        {
+            public uint cb; public UIntPtr CommitTotal, CommitLimit, CommitPeak, PhysicalTotal, PhysicalAvailable, SystemCache, KernelTotal, KernelPaged, KernelNonpaged, PageSize;
+            public uint HandleCount, ProcessCount, ThreadCount;
+        }
+        [DllImport("psapi.dll", SetLastError = true)] static extern bool GetPerformanceInfo(out PERFORMANCE_INFORMATION pi, uint cb);
         static int PhysicalCores()
         {
             uint len = 0; GetLogicalProcessorInformation(IntPtr.Zero, ref len);
@@ -347,6 +437,16 @@ namespace Nuance
                 if (EnumDisplaySettings(null, -1, ref d) && d.dmPelsWidth > 0) a.Append(" -Ecran " + d.dmPelsWidth + "x" + d.dmPelsHeight + " -Hz " + d.dmDisplayFrequency);
             }
             catch { }
+            try
+            {
+                PERFORMANCE_INFORMATION pi;
+                if (GetPerformanceInfo(out pi, (uint)Marshal.SizeOf(typeof(PERFORMANCE_INFORMATION))))
+                {
+                    double go = (double)pi.CommitLimit.ToUInt64() * pi.PageSize.ToUInt64() / (1024.0 * 1024 * 1024);
+                    if (go > 0) a.Append(" -CommitGo " + (int)Math.Round(go));
+                }
+            }
+            catch { }
             return a.ToString();
         }
 
@@ -370,29 +470,54 @@ namespace Nuance
             }
         }
 
-        // ------------------------------------------------------------ fichiers NVIDIA officiels (comme VODKA)
-        // Nuance ne les fournit pas : il les télécharge depuis le GitHub de NVIDIA et vérifie chaque fichier par son empreinte
-        // SHA-256 (les mêmes que celles de VODKA, scripts/get-runtimes.ps1). Streamline : seulement les fichiers utiles,
-        // lus directement dans le kit officiel (~10 Mo au lieu de 276 Mo) ; sinon le kit entier.
+        // ------------------------------------------------------------ fichiers officiels (NVIDIA, Microsoft), comme VODKA
+        // Nuance ne les fournit pas : il les télécharge chez leur éditeur et vérifie chaque fichier par son empreinte SHA-256
+        // (les mêmes que celles de VODKA, scripts/get-runtimes.ps1). Kits zip (Streamline, Agility SDK) : seulement les
+        // fichiers utiles, lus directement dans le kit officiel (lecture partielle HTTP) ; sinon le kit entier.
+        // Tout est d'abord téléchargé et vérifié en mémoire : au moindre écart, rien n'est gardé.
+        // Visé : bin\ de Nuance (larp intégré) ou le dossier d'un VODKA (à côté de vodka.exe). Jamais rien de non officiel
+        // (ni MFG-Unlocker, ni dlssg_sm86, ni OptiScaler).
         const string DlssBase = "https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689/";
         const string SlKit = "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip";
+        // Microsoft Direct3D 12 Agility SDK 1.620.2 (paquet NuGet officiel) : VODKA 0.7.0 charge D3D12\D3D12Core.dll à côté de vodka.exe
+        const string AgilityPkg = "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg";
+        const string AgilitySha = "70489669c2bbeaf318b62d72b0ac3e753d521387bfc848c9763791c4e920bfcc";
+        // { fichier dans la source, destination, SHA-256, taille en octets (pour le message d'accord) }
         static readonly string[][] DlssFiles = {
-            new[] { "lib/Windows_x86_64/rel/nvngx_dlss.dll", @"dlss\nvngx_dlss.dll", "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e" },
-            new[] { "lib/Windows_x86_64/rel/nvngx_dlssd.dll", @"dlss\nvngx_dlssd.dll", "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee" },
-            new[] { "LICENSE.txt", @"dlss\LICENSE-DLSS.txt", "d4216e39ebef5f9b50a6712ebb37beeb5379862a67733a9999c651f21592aaf0" },
+            new[] { "lib/Windows_x86_64/rel/nvngx_dlss.dll", @"dlss\nvngx_dlss.dll", "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e", "58956912" },
+            new[] { "lib/Windows_x86_64/rel/nvngx_dlssd.dll", @"dlss\nvngx_dlssd.dll", "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee", "48343664" },
+            new[] { "LICENSE.txt", @"dlss\LICENSE-DLSS.txt", "d4216e39ebef5f9b50a6712ebb37beeb5379862a67733a9999c651f21592aaf0", "26620" },
         };
         static readonly string[][] SlFiles = {
-            new[] { "bin/x64/sl.interposer.dll", @"streamline\sl.interposer.dll", "b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf" },
-            new[] { "bin/x64/sl.common.dll", @"streamline\sl.common.dll", "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75" },
-            new[] { "bin/x64/sl.dlss_g.dll", @"streamline\sl.dlss_g.dll", "3ed9538df724993bea8a050195a6a78b9c8c8a566d5b05ade477aab3c390e90f" },
-            new[] { "bin/x64/sl.reflex.dll", @"streamline\sl.reflex.dll", "443577e869352436ff7ec8f4d9c90418d3e95368436ce219261e0f4f07a38122" },
-            new[] { "bin/x64/sl.pcl.dll", @"streamline\sl.pcl.dll", "5698c38e722318681f215c9fe68e45b9bedd51378acc699d8eee26e961e57770" },
-            new[] { "bin/x64/nvngx_dlssg.dll", @"streamline\nvngx_dlssg.dll", "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7" },
-            new[] { "license.txt", @"streamline\license.txt", "7b6f23e7d6f3ad6292f9308d2b42cdc3d82ae4e9b2abb55f230279d83bedd43d" },
-            new[] { "3rd-party-licenses.md", @"streamline\3rd-party-licenses.md", "cb251639994465f31d2178c16acedf1ff4f9cef1c370a09782ed36d4c86c1dca" },
-            new[] { "bin/x64/nvngx_dlss.license.txt", @"streamline\nvngx_dlss.license.txt", "3027f23ca5a46dd9cb8183fbd522983a86f64d7daac5982912bf9f214671f294" },
-            new[] { "bin/x64/reflex.license.txt", @"streamline\reflex.license.txt", "ebf83c07fb3b2939908c3795d887afde3161c89a28ba391724efc784ce1bdabe" },
+            new[] { "bin/x64/sl.interposer.dll", @"streamline\sl.interposer.dll", "b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf", "652928" },
+            new[] { "bin/x64/sl.common.dll", @"streamline\sl.common.dll", "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75", "843904" },
+            new[] { "bin/x64/sl.dlss_g.dll", @"streamline\sl.dlss_g.dll", "3ed9538df724993bea8a050195a6a78b9c8c8a566d5b05ade477aab3c390e90f", "637056" },
+            new[] { "bin/x64/sl.reflex.dll", @"streamline\sl.reflex.dll", "443577e869352436ff7ec8f4d9c90418d3e95368436ce219261e0f4f07a38122", "388736" },
+            new[] { "bin/x64/sl.pcl.dll", @"streamline\sl.pcl.dll", "5698c38e722318681f215c9fe68e45b9bedd51378acc699d8eee26e961e57770", "360064" },
+            new[] { "bin/x64/nvngx_dlssg.dll", @"streamline\nvngx_dlssg.dll", "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7", "7506544" },
+            new[] { "license.txt", @"streamline\license.txt", "7b6f23e7d6f3ad6292f9308d2b42cdc3d82ae4e9b2abb55f230279d83bedd43d", "1591" },
+            new[] { "3rd-party-licenses.md", @"streamline\3rd-party-licenses.md", "cb251639994465f31d2178c16acedf1ff4f9cef1c370a09782ed36d4c86c1dca", "14682" },
+            new[] { "bin/x64/nvngx_dlss.license.txt", @"streamline\nvngx_dlss.license.txt", "3027f23ca5a46dd9cb8183fbd522983a86f64d7daac5982912bf9f214671f294", "26727" },
+            new[] { "bin/x64/reflex.license.txt", @"streamline\reflex.license.txt", "ebf83c07fb3b2939908c3795d887afde3161c89a28ba391724efc784ce1bdabe", "20504" },
         };
+        static readonly string[][] D3d12Files = {
+            new[] { "build/native/bin/x64/D3D12Core.dll", @"D3D12\D3D12Core.dll", "70a6d47d335b4a15180544c01a35b84474522a369dc582d85fe057313a3aeaa0", "4874024" },
+            new[] { "LICENSE.txt", @"D3D12\LICENSE.txt", "c30b054818f141f016901bbb6260069bed3bdb0ee30bbad52f389258ec1a50af", "13152" },
+            new[] { "LICENSE-CODE.txt", @"D3D12\LICENSE-CODE.txt", "903df5512f7d02609fed0c780a9b704f5a3eeb6e4d84ebe42a29845c81899a3c", "1100" },   // taille approchée
+        };
+        // Un fichier officiel à télécharger. Kind : dlss (fichier du dépôt NVIDIA/DLSS), sl (kit Streamline), d3d12 (paquet Agility SDK).
+        class Rt { public string Kind, Src, Dest, Sha; public long Size; }
+        static List<Rt> Rts(string kind, string[][] files)
+        {
+            return files.Select(f => new Rt { Kind = kind, Src = f[0], Dest = f[1], Sha = f[2], Size = long.Parse(f[3]) }).ToList();
+        }
+        static string SiteOf(Rt f)
+        {
+            return f.Kind == "dlss" ? "github.com/NVIDIA/DLSS" : f.Kind == "sl" ? "github.com/NVIDIA-RTX/Streamline" : "api.nuget.org (Microsoft.Direct3D.D3D12)";
+        }
+        static string Mo(long b) { return En ? (b / 1048576.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB" : (b / 1048576.0).ToString("0.0") + " Mo"; }
+        // Essai (--test-runtimes-source) : la même adresse chez un autre serveur (fausse adresse, serveur local)
+        string U(string url) { return RtOverride == null ? url : RtOverride.TrimEnd('/') + "/" + url.Substring(url.IndexOf("://") + 3); }
         string NvRoot; // dossier bin visé (test) ; sinon celui de Nuance
         string NB { get { return NvRoot ?? Bin; } }
         static string Sha256(byte[] b) { using (var h = System.Security.Cryptography.SHA256.Create()) return BitConverter.ToString(h.ComputeHash(b)).Replace("-", "").ToLowerInvariant(); }
@@ -401,6 +526,27 @@ namespace Nuance
         {
             return DlssFiles.Concat(SlFiles).All(f => File.Exists(Path.Combine(NB, f[1])))
                 && File.Exists(Path.Combine(NB, @"dlss\nvngx_dlssg.dll"));
+        }
+        // Le dossier d'un runtime comme lancer-autre.ps1 le cherche : à côté de vodka.exe, dans son bin\, ou dans bin\ du jeu
+        static bool RuntimeFound(string root, string game, string sub, string marker)
+        {
+            var c = new List<string> { Path.Combine(root, sub), Path.Combine(root, "bin", sub) };
+            if (!string.IsNullOrEmpty(game)) c.Add(Path.Combine(game, "bin", sub));
+            return c.Any(d => File.Exists(Path.Combine(d, marker)));
+        }
+        // Ce qui manque à un VODKA (dossier de vodka.exe) : D3D12Core.dll toujours, DLSS et Streamline sur NVIDIA. Seulement
+        // les fichiers absents : un fichier déjà là (même d'une autre version, posée par VODKA) n'est jamais remplacé.
+        static List<Rt> VodkaMissing(string root, bool nvidia, string game = null)
+        {
+            var l = new List<Rt>();
+            Func<string, string[][], List<Rt>> absent = (kind, files) => Rts(kind, files).Where(f => !File.Exists(Path.Combine(root, f.Dest))).ToList();
+            if (!File.Exists(Path.Combine(root, @"D3D12\D3D12Core.dll"))) l.AddRange(absent("d3d12", D3d12Files));
+            if (nvidia)
+            {
+                if (!RuntimeFound(root, game, "dlss", "nvngx_dlss.dll")) l.AddRange(absent("dlss", DlssFiles));
+                if (!RuntimeFound(root, game, "streamline", "sl.interposer.dll")) l.AddRange(absent("sl", SlFiles));
+            }
+            return l;
         }
         static HttpWebRequest Req(string url, long from, long to)
         {
@@ -453,13 +599,17 @@ namespace Nuance
             byte[] cd = cdOff >= tailStart ? tail.Skip((int)(cdOff - tailStart)).Take((int)cdSize).ToArray() : Fetch(url, cdOff, cdOff + cdSize - 1, out total);
             var want = new HashSet<string>(wanted);
             var found = new Dictionary<string, long[]>();
+            var exact = new HashSet<string>();
             for (int p = 0; p + 46 <= cd.Length && BitConverter.ToUInt32(cd, p) == 0x02014b50;)
             {
                 int method = BitConverter.ToUInt16(cd, p + 10); long csize = BitConverter.ToUInt32(cd, p + 20);
                 int nl = BitConverter.ToUInt16(cd, p + 28), xl = BitConverter.ToUInt16(cd, p + 30), cl = BitConverter.ToUInt16(cd, p + 32);
                 long lho = BitConverter.ToUInt32(cd, p + 42);
                 string name = Encoding.UTF8.GetString(cd, p + 46, nl).Replace('\\', '/');
-                foreach (var w in want) if (SameEntry(name, w)) found[w] = new long[] { method, csize, lho };
+                // le nom exact d'abord (LICENSE.txt à la racine d'un paquet, pas un LICENSE.txt d'un sous-dossier)
+                foreach (var w in want)
+                    if (name == w) { found[w] = new long[] { method, csize, lho }; exact.Add(w); }
+                    else if (!exact.Contains(w) && SameEntry(name, w)) found[w] = new long[] { method, csize, lho };
                 p += 46 + nl + xl + cl;
             }
             var res = new Dictionary<string, byte[]>();
@@ -476,59 +626,122 @@ namespace Nuance
             }
             return res;
         }
-        // Télécharge ce qui manque ; renvoie null si tout va bien, sinon la raison.
-        async Task<string> GetNvidiaFiles(Action<string> say)
+        // Fichiers voulus d'un kit zip : lecture partielle, sinon le kit entier (une seule fois, fichier temporaire effacé ensuite,
+        // empreinte du kit vérifiée quand elle est connue).
+        async Task<Dictionary<string, byte[]>> FromKit(string url, string kitSha, List<string> wanted, string who, string label, string fullSize, string tmpName, Action<string> say)
+        {
+            say(who + label + L(" (lecture dans le kit officiel)…", " (reading from the official kit)…"));
+            try { return await Task.Run(() => RemoteZip(U(url), wanted)); }
+            catch (Exception x) { say(who + L("lecture partielle impossible (", "partial read not possible (") + x.Message + ")"); }
+            say(who + L("téléchargement du kit " + label + " complet", "downloading the full " + label + " kit") + (fullSize != null ? " (" + fullSize + ")" : "") + "…");
+            string tmp = Path.Combine(Here, tmpName);
+            try
+            {
+                using (var wc = new WebClient()) { wc.Headers[HttpRequestHeader.UserAgent] = "Nuance-lanceur"; int last = -1; wc.DownloadProgressChanged += (o, e2) => { if (e2.ProgressPercentage != last) { last = e2.ProgressPercentage; say(who + L("kit ", "kit ") + label + " " + last + " %"); } }; await wc.DownloadFileTaskAsync(new Uri(U(url)), tmp); }
+                if (kitSha != null && await Task.Run(() => Sha256File(tmp)) != kitSha) throw new Exception(L("empreinte incorrecte pour le kit ", "wrong fingerprint for the kit ") + label);
+                var got = new Dictionary<string, byte[]>();
+                using (var z = ZipFile.OpenRead(tmp))
+                    foreach (var w in wanted)
+                    {
+                        var en = z.Entries.FirstOrDefault(x => x.FullName.Replace('\\', '/') == w) ?? z.Entries.FirstOrDefault(x => SameEntry(x.FullName, w));
+                        if (en == null) continue;
+                        using (var st = en.Open()) using (var ms = new MemoryStream()) { st.CopyTo(ms); got[w] = ms.ToArray(); }
+                    }
+                return got;
+            }
+            finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+        }
+        // Télécharge les fichiers donnés dans <root>, après les avoir TOUS vérifiés ; renvoie null si tout va bien, sinon la
+        // raison (et rien n'a été écrit). strict = larp intégré : le modèle de génération d'images est recopié s'il diffère.
+        async Task<string> GetRuntimes(string root, List<Rt> want, Action<string> say, bool strict = false)
         {
             try
             {
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                var got = new List<Tuple<Rt, byte[]>>();
+                string keepNothing = L(" Rien n'a été gardé.", " Nothing was kept.");
                 // 1. DLSS (fichiers du dépôt NVIDIA/DLSS)
-                foreach (var f in DlssFiles)
+                foreach (var f in want.Where(x => x.Kind == "dlss"))
                 {
-                    string target = Path.Combine(NB, f[1]);
-                    if (File.Exists(target) && Sha256File(target) == f[2]) continue;
-                    say(L("Fichiers NVIDIA : ", "NVIDIA files: ") + Path.GetFileName(f[0]) + "…");
-                    long t; byte[] b = await Task.Run(() => Fetch(DlssBase + f[0], -1, 0, out t));
-                    if (Sha256(b) != f[2]) return L("empreinte incorrecte pour ", "wrong fingerprint for ") + f[0];
-                    Save(target, b);
+                    say(L("Fichiers NVIDIA : ", "NVIDIA files: ") + Path.GetFileName(f.Src) + "…");
+                    long t; byte[] b = await Task.Run(() => Fetch(U(DlssBase + f.Src), -1, 0, out t));
+                    if (Sha256(b) != f.Sha) return L("empreinte incorrecte pour ", "wrong fingerprint for ") + f.Src + "." + keepNothing;
+                    got.Add(Tuple.Create(f, b));
                 }
-                // 2. Streamline (dans le kit officiel)
-                var miss = SlFiles.Where(f => !(File.Exists(Path.Combine(NB, f[1])) && Sha256File(Path.Combine(NB, f[1])) == f[2])).ToList();
-                if (miss.Count > 0)
+                // 2. Streamline (kit officiel de NVIDIA), puis l'Agility SDK (paquet officiel de Microsoft)
+                foreach (var kit in new[] {
+                    new[] { "sl", SlKit, null, L("Fichiers NVIDIA : ", "NVIDIA files: "), "Streamline", L("276 Mo", "276 MB"), "streamline-kit.zip.part" },
+                    new[] { "d3d12", AgilityPkg, AgilitySha, L("Fichiers Microsoft : ", "Microsoft files: "), "Agility SDK 1.620.2", null, "agility-sdk.nupkg.part" } })
                 {
-                    say(L("Fichiers NVIDIA : Streamline (lecture dans le kit officiel)…", "NVIDIA files: Streamline (reading from the official kit)…"));
-                    Dictionary<string, byte[]> got = null;
-                    try { got = await Task.Run(() => RemoteZip(SlKit, miss.Select(f => f[0]))); }
-                    catch (Exception x) { got = null; say(L("Fichiers NVIDIA : lecture partielle impossible (", "NVIDIA files: partial read not possible (") + x.Message + ")"); }
-                    if (got == null)
-                    {
-                        // repli : le kit entier (276 Mo), une seule fois
-                        say(L("Fichiers NVIDIA : téléchargement du kit Streamline complet (276 Mo)…", "NVIDIA files: downloading the full Streamline kit (276 MB)…"));
-                        string tmp = Path.Combine(Here, "streamline-kit.zip.part");
-                        using (var wc = new WebClient()) { wc.Headers[HttpRequestHeader.UserAgent] = "Nuance-lanceur"; int last = -1; wc.DownloadProgressChanged += (o, e2) => { if (e2.ProgressPercentage != last) { last = e2.ProgressPercentage; say(L("Fichiers NVIDIA : kit Streamline ", "NVIDIA files: Streamline kit ") + last + " %"); } }; await wc.DownloadFileTaskAsync(new Uri(SlKit), tmp); }
-                        got = new Dictionary<string, byte[]>();
-                        using (var z = ZipFile.OpenRead(tmp))
-                            foreach (var f in miss)
-                            {
-                                var en = z.Entries.FirstOrDefault(x => SameEntry(x.FullName, f[0]));
-                                if (en == null) continue;
-                                using (var st = en.Open()) using (var ms = new MemoryStream()) { st.CopyTo(ms); got[f[0]] = ms.ToArray(); }
-                            }
-                        File.Delete(tmp);
-                    }
+                    var miss = want.Where(x => x.Kind == kit[0]).ToList();
+                    if (miss.Count == 0) continue;
+                    var z = await FromKit(kit[1], kit[2], miss.Select(f => f.Src).ToList(), kit[3], kit[4], kit[5], kit[6], say);
                     foreach (var f in miss)
                     {
-                        if (!got.ContainsKey(f[0])) return L("fichier absent du kit : ", "file missing from the kit: ") + f[0];
-                        if (Sha256(got[f[0]]) != f[2]) return L("empreinte incorrecte pour ", "wrong fingerprint for ") + f[0];
-                        Save(Path.Combine(NB, f[1]), got[f[0]]);
+                        if (!z.ContainsKey(f.Src)) return L("fichier absent du kit : ", "file missing from the kit: ") + f.Src + "." + keepNothing;
+                        if (Sha256(z[f.Src]) != f.Sha) return L("empreinte incorrecte pour ", "wrong fingerprint for ") + f.Src + "." + keepNothing;
+                        got.Add(Tuple.Create(f, z[f.Src]));
                     }
                 }
-                // le modèle de génération d'images sert aussi au chemin « ngx » de larp (dossier dlss)
-                string g = Path.Combine(NB, @"dlss\nvngx_dlssg.dll"), gs = Path.Combine(NB, @"streamline\nvngx_dlssg.dll");
-                if (!File.Exists(g) || Sha256File(g) != SlFiles[5][2]) File.Copy(gs, g, true);
+                // 3. tout est vérifié : écriture
+                foreach (var g in got) Save(Path.Combine(root, g.Item1.Dest), g.Item2);
+                // le modèle de génération d'images sert aussi au chemin « ngx » de larp (dossier dlss), comme dans VODKA
+                if (strict || want.Any(x => x.Kind != "d3d12"))
+                {
+                    string g2 = Path.Combine(root, @"dlss\nvngx_dlssg.dll"), gs = Path.Combine(root, @"streamline\nvngx_dlssg.dll");
+                    if (File.Exists(gs) && Directory.Exists(Path.GetDirectoryName(g2)) && (!File.Exists(g2) || (strict && Sha256File(g2) != SlFiles[5][2]))) File.Copy(gs, g2, true);
+                }
                 return null;
             }
-            catch (Exception x) { return x.Message; }
+            catch (Exception x) { string m = x.Message.Trim(); if (!m.EndsWith(".")) m += "."; return m + L(" Rien n'a été gardé.", " Nothing was kept."); }
+        }
+        // Larp intégré : DLSS et Streamline dans bin\ (ce qui manque ou diffère de l'empreinte attendue)
+        async Task<string> GetNvidiaFiles(Action<string> say)
+        {
+            string root = NB;
+            var want = await Task.Run(() => Rts("dlss", DlssFiles).Concat(Rts("sl", SlFiles)).Where(f => !(File.Exists(Path.Combine(root, f.Dest)) && Sha256File(Path.Combine(root, f.Dest)) == f.Sha)).ToList());
+            return await GetRuntimes(root, want, say, true);
+        }
+        // Le message d'accord : chaque fichier manquant, sa source, la taille totale et le dossier visé
+        string RuntimesAsk(List<Rt> miss, string root)
+        {
+            var lines = new List<string>();
+            foreach (var grp in miss.GroupBy(f => f.Kind))
+            {
+                string what = grp.Key == "d3d12" ? "Microsoft Direct3D 12 Agility SDK 1.620.2" : grp.Key == "dlss" ? "NVIDIA DLSS 310.9.16" : "NVIDIA Streamline 2.14.16";
+                lines.Add("• " + what + " (" + Mo(grp.Sum(f => f.Size)) + L(", depuis ", ", from ") + SiteOf(grp.First()) + L(") :\n      ", "):\n      ") + string.Join(", ", grp.Select(f => f.Dest)));
+            }
+            bool kits = miss.Any(f => f.Kind != "dlss");
+            return L("VODKA a besoin de fichiers officiels qui ne sont pas dans son dossier :\n\n", "VODKA needs official files that aren't in its folder:\n\n") + string.Join("\n", lines)
+                + L("\n\nTotal : environ " + Mo(miss.Sum(f => f.Size)) + ".", "\n\nTotal: about " + Mo(miss.Sum(f => f.Size)) + ".")
+                + (kits ? L(" Si le site refuse la lecture partielle, le kit officiel entier est téléchargé une fois (Streamline : 276 Mo) puis effacé.", " If the site refuses partial reads, the whole official kit is downloaded once (Streamline: 276 MB) then deleted.") : "")
+                + L("\n\nNuance les télécharge chez leur éditeur, vérifie l'empreinte SHA-256 de chacun et les met dans :\n", "\n\nNuance downloads them from their publisher, checks the SHA-256 fingerprint of each one and puts them in:\n") + root
+                + L("\nAu moindre écart, rien n'est gardé. Nuance ne télécharge jamais rien de non officiel.\n\nTélécharger maintenant ?", "\nOn any mismatch, nothing is kept. Nuance never downloads anything unofficial.\n\nDownload now?");
+        }
+        // VODKA : demande l'accord (fichiers, sites, taille), puis télécharge ce qui manque à côté de vodka.exe.
+        // Renvoie false si le jeu ne doit pas être lancé (refus ou échec : rien n'est gardé).
+        async Task<bool> EnsureVodkaRuntimes()
+        {
+            string root = Path.GetDirectoryName(RunnerOf(Ext)), game = GameOf(Ext);
+            bool nv = Inf != null && S(D(Inf["pc"])["vendeur"]) == "nvidia";
+            var miss = await Task.Run(() => VodkaMissing(root, nv, game));
+            if (miss.Count == 0) return true;
+            if (!Ask(RuntimesAsk(miss, root)))
+            {
+                Tb("PlayNote").Text = L("Fichiers officiels de VODKA manquants : pas de lancement.", "VODKA's official files missing: not launched.");
+                return false;
+            }
+            E<Button>("BtnPlay").IsEnabled = false;
+            string why;
+            try { why = await GetRuntimes(root, miss, t => Tb("PlayNote").Text = t); }
+            finally { E<Button>("BtnPlay").IsEnabled = true; }
+            if (why != null)
+            {
+                Tb("PlayNote").Text = L("Fichiers officiels de VODKA : échec.", "VODKA's official files: failed.");
+                Tell(L("Les fichiers officiels n'ont pas pu être téléchargés ou vérifiés :\n\n", "The official files could not be downloaded or checked:\n\n") + why + L("\n\nVODKA n'est pas lancé. Vérifie ta connexion puis appuie de nouveau sur JOUER.", "\n\nVODKA is not launched. Check your connection, then press PLAY again."), MessageBoxImage.Warning);
+                return false;
+            }
+            return true;
         }
 
         // ------------------------------------------------------------ mises à jour (GitHub, dépôt public MaxarrH/Nuance)
@@ -694,6 +907,18 @@ namespace Nuance
             sp.Opacity = 1; sp.Visibility = Visibility.Visible;
             StartBar();
         }
+        // ------------------------------------------------------------ premier écran sans moteur (aucun VODKA, pas de larp intégré)
+        const string VodkaReleases = "https://github.com/skuza-oss/vodka/releases/latest";
+        void ShowNoEngine() { E<Grid>("NoEngine").Visibility = Visibility.Visible; }
+        // Le dossier choisi devient le moteur (gardé dans larp-choisi.txt)
+        async Task UseEngine(string d)
+        {
+            Ext = d;
+            try { File.WriteAllText(Path.Combine(Here, "larp-choisi.txt"), d, new UTF8Encoding(false)); } catch { }
+            E<Grid>("NoEngine").Visibility = Visibility.Collapsed;
+            ShowSplash(L("Changement de moteur…", "Switching engine…"), Path.GetFileName(d));
+            await Refresh(); HideSplash();
+        }
         void HideSplash()
         {
             var sp = E<Grid>("Splash");
@@ -734,6 +959,14 @@ namespace Nuance
             string cpu = Regex.Replace(Regex.Replace(S(p["cpu"]), @"\(R\)|\(TM\)|CPU|Processor|\d+-Core|@.*$", ""), @"\s+", " ").Trim();
             Tb("PcCpu").Text = cpu + " · " + I(p["coeurs"]) + L(" cœurs", " cores");
             Tb("PcRam").Text = I(p["ramGo"]) + L(" Go", " GB");
+            // Mémoire virtuelle trop petite pour ce jeu : un simple avertissement (Nuance ne touche pas au fichier d'échange)
+            if (Inf.ContainsKey("alerteMemoire") && B(Inf["alerteMemoire"]))
+            {
+                int cg = Inf.ContainsKey("memoireVirtuelle") ? I(Inf["memoireVirtuelle"]) : 0;
+                Tb("PcRam").Text += L("  ·  ⚠ mémoire virtuelle " + cg + " Go", "  ·  ⚠ virtual memory " + cg + " GB");
+                Tb("PcRam").ToolTip = L("La mémoire virtuelle de Windows (RAM + fichier d'échange) est petite pour ce jeu : il peut planter par manque de mémoire.\nConseil : dans Windows, laisse le fichier d'échange « géré par le système » et ferme les programmes lourds. Nuance ne change rien lui-même.",
+                    "Windows' virtual memory (RAM + page file) is small for this game: it may crash for lack of memory.\nTip: in Windows, keep the page file \"system managed\" and close heavy programs. Nuance changes nothing by itself.");
+            }
             Tb("PcScreen").Text = I(p["ecranL"]) + " × " + I(p["ecranH"]) + (I(p["hz"]) > 0 ? " · " + I(p["hz"]) + " Hz" : "");
             string disk = S(p["disque"]);
             Tb("PcDisk").Text = disk.Contains("SSD") ? disk + " ✓" : disk.Contains("HDD") ? L("Disque dur : lent pour ce jeu", "Hard drive: slow for this game") : (S(Inf["dossierJeu"]) != "" ? L("inconnu", "unknown") : L("choisis d'abord le dossier du jeu", "choose the game folder first"));
@@ -776,7 +1009,10 @@ namespace Nuance
                 string last = S(h[h.Length - 1]);
                 var m = Regex.Match(last, @"tenues (\d+) %");
                 string pct = m.Success ? m.Groups[1].Value : "?";
-                if (last.Contains("PLANTAGE")) { big.Text = L("⚠ La carte a planté", "⚠ The card crashed"); big.Foreground = Hex("#FF8A8A"); lt.Text = L("Nuance est redescendu d'un cran et ne remontera plus à celui-là.", "Nuance went one step down and won't go back up to that one."); }
+                if (last.Contains("manque de memoire du PC")) { big.Text = L("⚠ Le PC a manqué de mémoire", "⚠ The PC ran out of memory"); big.Foreground = Hex("#FF8A8A"); lt.Text = L("Ce n'est pas la carte graphique : Nuance garde le même cran. Ferme les programmes lourds (navigateur…) et laisse Windows gérer le fichier d'échange.", "Not the graphics card: Nuance keeps the same step. Close heavy programs (browser…) and let Windows manage the page file."); }
+                else if (last.Contains("avant d'arriver dans le monde")) { bool sur = last.Contains("mode sur"); big.Text = sur ? L("⚠ Mode sûr au prochain lancement", "⚠ Safe mode next launch") : L("⚠ Arrêt avant le monde", "⚠ Stopped before the world"); big.Foreground = Hex("#FFC46B"); lt.Text = sur ? L("Le jeu s'est arrêté deux fois avant d'arriver dans le monde. La prochaine partie démarre au cran le plus fluide, sans génération d'images ; une partie normale remet tout.", "The game stopped twice before reaching the world. The next session starts at the smoothest step, without frame generation; one normal session restores everything.") : L("Le jeu s'est arrêté avant d'arriver dans le monde. Si ça recommence, Nuance passera en mode sûr.", "The game stopped before reaching the world. If it happens again, Nuance switches to safe mode."); }
+                else if (last.Contains("budget de streaming agrandi")) { big.Text = L("✓ Décors : plus de place", "✓ Scenery: more room"); big.Foreground = Hex("#7EE2A0"); lt.Text = L("Le jeu manquait de place pour charger les décors alors que la carte en avait : Nuance lui en donne plus, sans baisser l'image.", "The game lacked room to load the scenery while the card had some: Nuance gives it more, without lowering the picture."); }
+                else if (last.Contains("PLANTAGE")) { big.Text = L("⚠ La carte a planté", "⚠ The card crashed"); big.Foreground = Hex("#FF8A8A"); lt.Text = L("Nuance est redescendu d'un cran et ne remontera plus à celui-là.", "Nuance went one step down and won't go back up to that one."); }
                 else if (last.Contains("trop courte") || last.Contains("premiere partie")) { big.Text = L("Partie non comptée", "Session not counted"); big.Foreground = Hex("#E8EAF0"); lt.Text = last.Contains("premiere") ? L("La première partie sert à préparer les shaders : elle ne compte pas.", "The first session prepares the shaders: it doesn't count.") : L("Moins de 3 minutes dans le monde : rien n'a changé.", "Less than 3 minutes in the world: nothing changed."); }
                 else if (last.Contains("plus bas")) { big.Text = L("⚠ Ça a ralenti", "⚠ It slowed down"); big.Foreground = Hex("#FFC46B"); lt.Text = L("Fluide " + pct + " % du temps. Nuance est redescendu d'un cran pour la prochaine partie.", "Smooth " + pct + " % of the time. Nuance went one step down for the next session."); }
                 else if (last.Contains("processeur")) { big.Text = L("⚠ Quelques ralentissements", "⚠ Some slowdowns"); big.Foreground = Hex("#FFC46B"); lt.Text = L("Fluide " + pct + " % du temps. C'est le processeur qui limite : baisser l'image n'aiderait pas.", "Smooth " + pct + " % of the time. The processor is the limit: lowering the picture wouldn't help."); }
@@ -786,7 +1022,14 @@ namespace Nuance
             Tb("GameDir").Text = (dir != "" ? L("Jeu : ", "Game: ") + dir : L("Jeu : pas encore choisi", "Game: not chosen yet"))
                 + (B(Inf["cachePartage"]) ? L("   ·   Shaders partagés avec ", "   ·   Shaders shared with ") + S(Inf["cache"]) : "");
             string genTxt = Regex.Replace(Regex.Replace(S(Inf["generation"]), "^dlss", "DLSS"), "^fsr", "FSR");
-            if (Ext == null)
+            if (Ext == null && !Builtin)
+            {
+                // aucun moteur : le premier écran « Nuance utilise VODKA » est par-dessus
+                Tb("LarpName").Text = L("Aucun moteur", "No engine");
+                Tb("Chip").Text = L("VODKA introuvable sur ce PC", "VODKA not found on this PC");
+                SetQualityEnabled(true);
+            }
+            else if (Ext == null)
             {
                 Tb("LarpName").Text = L("Nuance (intégré)", "Nuance (built-in)");
                 Tb("Chip").Text = (Inf.ContainsKey("buildAmd") && B(Inf["buildAmd"]) ? L("build AMD · larp 4.6 AMD", "AMD build · larp 4.6 AMD") : L("build LarpMH · base v1.3.0", "LarpMH build · base v1.3.0")) + L(" · génération ", " · frame gen ") + genTxt + L(" · réglages sûrs", " · safe settings");
@@ -808,7 +1051,7 @@ namespace Nuance
             bm.Content = ExtManaged ? L("Rendre ses réglages", "Give back its settings") : L("Régler avec Nuance", "Tune with Nuance");
             bm.ToolTip = ExtManaged ? L("Arrêter : remettre la copie de ses réglages d'origine", "Stop: put back the copy of its original settings") : L("Laisser Nuance écrire une valeur sûre dans ses réglages (copie gardée)", "Let Nuance write a safe value into its settings (copy kept)");
             E<Button>("BtnReco").Content = Ext != null ? L("★  Recommandé", "★  Recommended") : L("★  Réglages recommandés", "★  Recommended settings");
-            E<Button>("BtnDir").IsEnabled = Ext == null;
+            E<Button>("BtnDir").IsEnabled = Ext == null || !Builtin;   // sans larp intégré : le dossier du jeu se choisit aussi pour VODKA
             if (Ext != null && !ExtManaged)
             {
                 // dernière partie de CE larp (lue sans rien changer)
@@ -825,11 +1068,13 @@ namespace Nuance
                     if (B(a["crash"])) { big2.Text = L("⚠ La carte a planté", "⚠ The card crashed"); big2.Foreground = Hex("#FF8A8A"); lt2.Text = when + L("plantage de la carte pendant la partie.", "the card crashed during the session."); }
                     else if (min < 1) { big2.Text = L("Pas assez jouée", "Not played enough"); big2.Foreground = Hex("#E8EAF0"); lt2.Text = when + L("moins d'une minute dans le monde.", "less than a minute in the world."); }
                     else if (tenu >= 90 && p10 >= 27.5) { big2.Text = L("✓ Fluide", "✓ Smooth"); big2.Foreground = Hex("#7EE2A0"); lt2.Text = when + L("30 images/s tenues " + tenu + " % du temps.", "30 fps held " + tenu + " % of the time."); }
-                    else { big2.Text = L("⚠ Ça a ralenti", "⚠ It slowed down"); big2.Foreground = Hex("#FFC46B"); lt2.Text = when + L("fluide " + tenu + " % du temps. Nuance (intégré) baisserait tout seul : ici, ce sont les réglages de ce larp.", "smooth " + tenu + " % of the time. Nuance (built-in) would lower it by itself: here, it's this larp's own settings."); }
+                    else { big2.Text = L("⚠ Ça a ralenti", "⚠ It slowed down"); big2.Foreground = Hex("#FFC46B"); lt2.Text = when + (Builtin ? L("fluide " + tenu + " % du temps. Nuance (intégré) baisserait tout seul : ici, ce sont les réglages de ce larp.", "smooth " + tenu + " % of the time. Nuance (built-in) would lower it by itself: here, it's this larp's own settings.")
+                        : L("fluide " + tenu + " % du temps. Réglé par Nuance, il baisserait tout seul : ici, ce sont ses propres réglages.", "smooth " + tenu + " % of the time. Tuned by Nuance, it would lower it by itself: here, it's its own settings.")); }
                 }
             }
             var play = E<Button>("BtnPlay");
             if (Ext != null) { play.Content = L("JOUER  ▶", "PLAY  ▶"); Tb("PlayNote").Text = L("Lance ", "Launches ") + Path.GetFileName(Ext) + (ExtManaged ? L(", réglé par Nuance.", ", tuned by Nuance.") : L(" tel quel.", " as it is.")); }
+            else if (!Builtin) { play.Content = L("JOUER  ▶", "PLAY  ▶"); Tb("PlayNote").Text = L("Choisis d'abord ton dossier VODKA.", "Choose your VODKA folder first."); }
             else if (B(Inf["installe"])) { play.Content = L("JOUER  ▶", "PLAY  ▶"); Tb("PlayNote").Text = L("Lance Nuance (intégré). Reviens ici après la partie.", "Launches Nuance (built-in). Come back here after playing."); }
             else { play.Content = L("INSTALLER", "INSTALL"); Tb("PlayNote").Text = L("Une seule fois : 3 petites étapes.", "Only once: 3 small steps."); }
             Loading = false;
@@ -865,7 +1110,8 @@ namespace Nuance
                 Tb("LvlDetail").Text = L("Ce larp est lancé exactement comme il est : Nuance ne touche ni à ses réglages, ni à ses sauvegardes.", "This larp is launched exactly as it is: Nuance touches neither its settings nor its saves.");
                 E<Border>("RecoChip").Visibility = Visibility.Collapsed;
                 E<Border>("SafeBox").Background = Hex("#1E2433"); Tb("SafeText").Foreground = Hex("#A9C7FF");
-                Tb("SafeText").Text = L("Pour une valeur sûre choisie pour ton PC : « Régler avec Nuance » (copie de ses réglages gardée), ou « Nuance (intégré) » en haut à droite.", "For a safe value chosen for your PC: \u201cTune with Nuance\u201d (a copy of its settings is kept), or \u201cNuance (built-in)\u201d at the top right.");
+                Tb("SafeText").Text = Builtin ? L("Pour une valeur sûre choisie pour ton PC : « Régler avec Nuance » (copie de ses réglages gardée), ou « Nuance (intégré) » en haut à droite.", "For a safe value chosen for your PC: \u201cTune with Nuance\u201d (a copy of its settings is kept), or \u201cNuance (built-in)\u201d at the top right.")
+                    : L("Pour une valeur sûre choisie pour ton PC : « Régler avec Nuance » (copie de ses réglages gardée).", "For a safe value chosen for your PC: \u201cTune with Nuance\u201d (a copy of its settings is kept).");
             }
         }
 
@@ -891,6 +1137,8 @@ namespace Nuance
             string gen = Regex.Replace(S(Inf["generation"]), "^(dlss|fsr) ", "");
             string mode; if (!Modes.TryGetValue(S(c["mode"]), out mode)) mode = S(c["mode"]);
             Tb("LvlDetail").Text = console + " · " + up + " " + mode + L(" · génération d'images ", " · frame generation ") + gen + L(" · limite ", " · limit ") + (Inf.ContainsKey("limite") ? I(Inf["limite"]) : 30) + L(" images/s", " fps");
+            // Autre larp ou VODKA réglé par Nuance : sa génération d'images et sa limite restent les siennes (Nuance ne les écrit pas)
+            if (Ext != null) Tb("LvlDetail").Text = console + " · " + up + " " + mode + L(" · génération d'images : la sienne", " · frame generation: its own");
             int reco = I(Inf["recommande"]), plafond = I(Inf["plafond"]);
             bool sous = B(Inf["sousMinimum"]);
             E<Border>("RecoChip").Visibility = i == reco ? Visibility.Visible : Visibility.Collapsed;
@@ -932,7 +1180,8 @@ namespace Nuance
                 if (g == null) return false;
                 if (File.Exists(Path.Combine(g, "game_scarlett_master.exe")))
                 {
-                    RunHidden(Ps, "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(Bin, "configure.ps1") + "\" -GameDir \"" + g + "\"", Here);
+                    if (File.Exists(Path.Combine(Bin, "configure.ps1"))) RunHidden(Ps, "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(Bin, "configure.ps1") + "\" -GameDir \"" + g + "\"", Here);
+                    else File.WriteAllText(Path.Combine(Here, "game-dir.txt"), Path.GetFullPath(g) + "\r\n", new UTF8Encoding(true));   // paquet sans larp intégré (pas de configure.ps1) : même fichier, même encodage
                     return true;
                 }
                 if (!Ask(L("Il n'y a pas de game_scarlett_master.exe dans ce dossier :\n", "There is no game_scarlett_master.exe in this folder:\n") + g + L("\n\nRéessayer ?", "\n\nTry again?"))) return false;
@@ -1047,9 +1296,11 @@ namespace Nuance
             }
             catch { return ""; }
         }
-        // Le jeu pour ce dossier : le sien, sinon celui de Nuance (c'est le même jeu)
+        // Le jeu pour ce dossier : le sien, sinon celui de Nuance (c'est le même jeu). Sans larp intégré, Nuance est le lanceur :
+        // le dossier du jeu choisi dans Nuance (game-dir.txt de Nuance) passe d'abord.
         string GameOf(string d)
         {
+            if (!Builtin) { string n = ValidGame(Path.Combine(Here, "game-dir.txt")); if (n != "") return n; }
             string g = ValidGame(Path.Combine(d, "game-dir.txt"));
             if (g == "" && IsVodka(d)) { var vg = VodkaPath(d, "gameDir"); if (vg != null && File.Exists(Path.Combine(vg, "game_scarlett_master.exe"))) g = vg; }
             return g != "" ? g : ValidGame(Path.Combine(Here, "game-dir.txt"));
@@ -1113,6 +1364,13 @@ namespace Nuance
                 .OrderByDescending(fit).ThenByDescending(hasShaders)
                 .ThenByDescending(d => { if (amdB) { try { var lg = Path.Combine(d, "logs"); if (Directory.Exists(lg)) { var f = new DirectoryInfo(lg).EnumerateFiles("*.log").OrderByDescending(z => z.LastWriteTime).FirstOrDefault(); if (f != null) return f.LastWriteTime; } } catch { } } var x = Path.Combine(d, "data"); return Directory.Exists(x) ? Directory.GetLastWriteTime(x) : Directory.GetLastWriteTime(d); })
                 .ToList();
+        }
+        // Les VODKA d'une liste, le plus récent d'abord : par version (celle de vodka.exe, sinon de son CHANGELOG.md), puis par
+        // date de vodka.exe
+        static List<string> VodkasByNewest(List<string> l)
+        {
+            Func<string, Version> ver = d => { var m = Regex.Match(BuildLine(d), @"v(\d+\.\d+\.\d+)"); Version v; return m.Success && Version.TryParse(m.Groups[1].Value, out v) ? v : new Version(0, 0, 0); };
+            return l.Where(IsVodka).OrderByDescending(ver).ThenByDescending(d => File.GetLastWriteTime(RunnerOf(d))).ToList();
         }
         static long DirSize(string d)
         {
@@ -1203,7 +1461,16 @@ namespace Nuance
                     "Nuance (built-in): safe settings chosen for your PC, adjusted after each session. Another larp: launched exactly as it is, with its own settings, saves and shaders; Nuance changes nothing in it.");
                 ((Button)dlg.FindName("None")).Content = L("Annuler", "Cancel");
                 ((Button)dlg.FindName("Ok")).Content = L("Lancer celui-ci", "Launch this one");
-                list = new List<string> { Integre }.Concat(list).ToList();
+                if (Builtin) list = new List<string> { Integre }.Concat(list).ToList();
+                else
+                {
+                    // Sans larp intégré : VODKA d'abord (le plus récent en tête), puis les autres larp (compatibilité)
+                    ((TextBlock)dlg.FindName("Title")).Text = L("Quel moteur lancer ?", "Which engine to launch?");
+                    ((TextBlock)dlg.FindName("Desc")).Text = L("VODKA (conseillé) : le moteur principal de Nuance, lancé avec les réglages sûrs choisis pour ton PC et ajustés après chaque partie. Un autre larp reste possible (compatibilité) : lancé comme il est, ou réglé par Nuance si tu le demandes.",
+                        "VODKA (advised): Nuance's main engine, launched with the safe settings chosen for your PC and adjusted after each session. Another larp still works (compatibility): launched as it is, or tuned by Nuance if you ask.");
+                    var vk = VodkasByNewest(list);
+                    list = vk.Concat(list.Where(d => !IsVodka(d))).ToList();
+                }
             }
             dlg.Owner = Win.IsVisible ? Win : null;
             if (dlg.Owner == null) dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -1239,6 +1506,18 @@ namespace Nuance
                     var cv = new Border { Background = Hex("#3A2A12"), CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(10, 1, 0, 0) };
                     cv.Child = new TextBlock { Text = "VODKA", FontSize = 11, Foreground = Hex("#FFC46B") };
                     head.Children.Add(cv);
+                    if (launch && !Builtin && i == 0)
+                    {
+                        var c1 = new Border { Background = Hex("#2A2350"), CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(8, 1, 0, 0) };
+                        c1.Child = new TextBlock { Text = L("★ conseillé", "★ advised"), FontSize = 11, Foreground = Hex("#C9BEFF") };
+                        head.Children.Add(c1);
+                    }
+                }
+                else if (launch && !Builtin)
+                {
+                    var cc = new Border { Background = Hex("#222733"), CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(10, 1, 0, 0) };
+                    cc.Child = new TextBlock { Text = L("compatibilité larp", "larp compatibility"), FontSize = 11, Foreground = Hex("#8B93A7") };
+                    head.Children.Add(cc);
                 }
                 if (i == 0 && !launch && !savesMode)
                 {
@@ -1280,15 +1559,17 @@ namespace Nuance
             none.Click += (o, e) => { result = launch ? null : ""; dlg.DialogResult = false; };
             other.Click += (o, e) =>
             {
-                string f = PickFolder(savesMode ? L("Choisis le dossier qui contient les sauvegardes (un dossier larp, son dossier data, ou un dossier saves)", "Choose the folder with the saves (a larp folder, its data folder, or a saves folder)") : L("Choisis ton ancien dossier larp (celui qui contient bin\\larp.exe)", "Choose your old larp folder (the one that contains bin\\larp.exe)"));
+                string f = PickFolder(savesMode ? L("Choisis le dossier qui contient les sauvegardes (un dossier larp, son dossier data, ou un dossier saves)", "Choose the folder with the saves (a larp folder, its data folder, or a saves folder)")
+                    : launch && !Builtin ? L("Choisis un dossier VODKA (celui qui contient vodka.exe) ou un dossier larp (bin\\larp.exe)", "Choose a VODKA folder (the one that contains vodka.exe) or a larp folder (bin\\larp.exe)")
+                    : L("Choisis ton ancien dossier larp (celui qui contient bin\\larp.exe)", "Choose your old larp folder (the one that contains bin\\larp.exe)"));
                 if (f == null) return;
                 if (savesMode)
                 {
                     if (SavesRoot(f) == null) { MessageBox.Show(dlg, L("Pas de sauvegarde GTA VI dans ce dossier.\n\nChoisis un dossier larp, son dossier data, ou le dossier saves lui-même.", "No GTA VI save in this folder.\n\nChoose a larp folder, its data folder, or the saves folder itself."), "Nuance", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
                     result = f; dlg.DialogResult = true; return;
                 }
-                if (!IsLarpFolder(f)) { MessageBox.Show(dlg, L("Ce n'est pas un dossier larp (pas de bin\\larp.exe).", "This is not a larp folder (no bin\\larp.exe)."), "Nuance", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
-                result = f; dlg.DialogResult = true;
+                if (!IsLarpFolder(f)) { MessageBox.Show(dlg, launch && !Builtin ? L("Ce n'est ni un dossier VODKA (vodka.exe) ni un dossier larp (bin\\larp.exe).", "This is neither a VODKA folder (vodka.exe) nor a larp folder (bin\\larp.exe).") : L("Ce n'est pas un dossier larp (pas de bin\\larp.exe).", "This is not a larp folder (no bin\\larp.exe)."), "Nuance", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+                result = launch && !Builtin ? Path.GetFullPath(f).TrimEnd('\\') : f; dlg.DialogResult = true;
             };
             if (captureTo != null)
             {
@@ -1526,6 +1807,38 @@ namespace Nuance
             }
         }
 
+        // Ligne de commande pour lancer l'autre larp ou VODKA (réglé par Nuance : valeur sûre écrite juste avant, et pour VODKA
+        // sa résolution de sortie, son modèle DLSS et la console de Nuance)
+        async Task<string> ExtLaunchCmd()
+        {
+            string lp = Path.Combine(Ext, @"bin\launch.ps1"), game = GameOf(Ext), runner = RunnerOf(Ext);
+            bool ownLauncher = !IsVodka(Ext) && File.Exists(lp) && ValidGame(Path.Combine(Ext, "game-dir.txt")) != "";
+            string console = "series-x", vodkaArgs = "";
+            if (ExtManaged)
+            {
+                await RunAdaptAsync("-SansJeu");   // écrit la valeur sûre dans son settings.ini juste avant de jouer
+                Dictionary<string, object> cran = null;
+                try { cran = D(((object[])Inf["crans"])[Inf.ContainsKey("modeSur") && B(Inf["modeSur"]) ? 0 : I(Inf["niveau"])]); console = S(cran["console"]); } catch { }
+                // VODKA lit sa résolution, son modèle DLSS et sa console au lancement, pas dans settings.ini : ceux de Nuance
+                if (IsVodka(Ext)) vodkaArgs = " -Gere -Resolution " + (console == "series-s" ? "1920x1080" : S(Inf["sortie"])) + " -Famille " + S(Inf["famille"]) + (S(Inf["modele"]) != "" ? " -DlssPreset " + S(Inf["modele"]) : "");
+            }
+            string cmd;
+            if (ownLauncher)
+            {
+                bool canS = false; try { canS = File.ReadAllText(lp).Contains("SeriesS"); } catch { }
+                cmd = "-NoProfile -ExecutionPolicy Bypass -File \"" + lp + "\"" + (console == "series-s" && canS ? " -SeriesS" : "");
+            }
+            else
+            {
+                string vc = IsVodka(Ext) ? VodkaConfigPath(Ext) : null;
+                cmd = "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(Bin, "lancer-autre.ps1") + "\" -Exe \"" + runner + "\" -Donnees \"" + DataOf(Ext) + "\" -Cache \"" + CacheOf(Ext) + "\" -Jeu \"" + game + "\" -Journaux \"" + Path.Combine(Ext, "logs") + "\""
+                    + (ExtManaged || !IsVodka(Ext) ? " -Console " + console : "")   // VODKA non réglé par Nuance : sa propre console
+                    + (vc != null ? " -VodkaConfig \"" + vc + "\"" : "")
+                    + vodkaArgs;
+            }
+            return cmd;
+        }
+
         // ------------------------------------------------------------ actions
         void Wire()
         {
@@ -1572,18 +1885,36 @@ namespace Nuance
                 string lc = Path.Combine(Here, "larp-choisi.txt");
                 if (pick == Integre) { Ext = null; if (File.Exists(lc)) File.Delete(lc); }
                 else { Ext = pick; File.WriteAllText(lc, pick, new UTF8Encoding(false)); }
-                ShowSplash(L("Changement de larp…", "Switching larp…"), Ext == null ? L("Nuance (intégré)", "Nuance (built-in)") : Path.GetFileName(Ext));
+                ShowSplash(Builtin ? L("Changement de larp…", "Switching larp…") : L("Changement de moteur…", "Switching engine…"), Ext == null ? L("Nuance (intégré)", "Nuance (built-in)") : Path.GetFileName(Ext));
                 await Refresh(); HideSplash();
+            };
+            // premier écran sans moteur : page officielle de VODKA (Nuance ne télécharge rien ici), ou son dossier
+            E<Button>("BtnGetVodka").Click += (o, e) => { try { Process.Start(VodkaReleases); } catch { } };
+            E<Button>("BtnPickVodka").Click += async (o, e) =>
+            {
+                string f = PickFolder(L("Choisis ton dossier VODKA : celui qui contient vodka.exe", "Choose your VODKA folder: the one that contains vodka.exe"));
+                if (f == null) return;
+                if (!IsVodka(f)) { Tell(L("Ce n'est pas un dossier VODKA : il n'y a pas de vodka.exe dedans.\n\nChoisis le dossier décompressé de VODKA (celui qui contient vodka.exe).", "This is not a VODKA folder: there is no vodka.exe in it.\n\nChoose VODKA's unzipped folder (the one that contains vodka.exe)."), MessageBoxImage.Warning); return; }
+                await UseEngine(Path.GetFullPath(f).TrimEnd('\\'));
+            };
+            E<Button>("BtnOtherLarp").Click += async (o, e) =>
+            {
+                var l = await Task.Run(() => FindOldLarps());
+                string pick = ChooseOldLarp(l, null, true, null);
+                if (pick != null && pick != Integre) await UseEngine(pick);
             };
             E<Button>("BtnManage").Click += async (o, e) =>
             {
                 if (Ext == null) return;
-                string name = Path.GetFileName(Ext), flag = Path.Combine(ExtDir, ExtId + ".regle");
+                string name = Path.GetFileName(Ext), flag = Path.Combine(ExtDir, ExtId + ".regle"), libre = Path.Combine(ExtDir, ExtId + ".libre");
+                bool vodka = IsVodka(Ext);
                 if (!ExtManaged)
                 {
-                    if (!Ask(L("Laisser Nuance régler « " + name + " » ?\n\n• Nuance écrit dans son settings.ini la valeur sûre pour ton PC (résolution, mode DLSS/FSR, textures, ombres), puis l'ajuste après chaque partie.\n• Sa génération d'images, son Reflex et ses autres réglages restent les siens.\n• Une copie de ses réglages d'origine est gardée (settings.ini.avant-nuance) : « Rendre ses réglages d'origine » la remet.\n• Ses sauvegardes et ses shaders ne sont pas touchés.",
+                    if (vodka && !Ask(L("Laisser Nuance régler « " + name + " » ?\n\n• Nuance écrit dans son settings.ini la valeur sûre pour ton PC (mode DLSS/FSR, textures, ombres, distance), puis l'ajuste après chaque partie.\n• Au lancement, Nuance lui donne aussi sa résolution de sortie, son modèle DLSS et la console (Series X ou S), à la place de ceux de son launcher-config.json.\n• Sa génération d'images et son Reflex restent les siens.\n• Une copie de ses réglages d'origine est gardée (settings.ini.avant-nuance) : « Rendre ses réglages » la remet.\n• Ses sauvegardes et ses shaders ne sont pas touchés.",
+                        "Let Nuance tune “" + name + "”?\n\n• Nuance writes the safe value for your PC into its settings.ini (DLSS/FSR mode, textures, shadows, distance), then adjusts it after each session.\n• At launch, Nuance also gives it its output resolution, its DLSS model and the console (Series X or S), instead of those of its launcher-config.json.\n• Its frame generation and its Reflex stay its own.\n• A copy of its original settings is kept (settings.ini.avant-nuance): “Give back its settings” puts it back.\n• Its saves and shaders are not touched."))) return;
+                    if (!vodka && !Ask(L("Laisser Nuance régler « " + name + " » ?\n\n• Nuance écrit dans son settings.ini la valeur sûre pour ton PC (résolution, mode DLSS/FSR, textures, ombres), puis l'ajuste après chaque partie.\n• Sa génération d'images, son Reflex et ses autres réglages restent les siens.\n• Une copie de ses réglages d'origine est gardée (settings.ini.avant-nuance) : « Rendre ses réglages d'origine » la remet.\n• Ses sauvegardes et ses shaders ne sont pas touchés.",
                         "Let Nuance tune \u201c" + name + "\u201d?\n\n• Nuance writes the safe value for your PC into its settings.ini (resolution, DLSS/FSR mode, textures, shadows), then adjusts it after each session.\n• Its frame generation, its Reflex and its other settings stay its own.\n• A copy of its original settings is kept (settings.ini.avant-nuance): \u201cGive back its settings\u201d puts it back.\n• Its saves and shaders are not touched."))) return;
-                    Directory.CreateDirectory(ExtDir); File.WriteAllText(flag, Ext, new UTF8Encoding(false));
+                    Directory.CreateDirectory(ExtDir); File.WriteAllText(flag, Ext, new UTF8Encoding(false)); if (File.Exists(libre)) File.Delete(libre);
                     ShowSplash(L("Nuance règle " + name + "…", "Nuance is tuning " + name + "…"), L("valeur sûre pour ton PC", "safe value for your PC"));
                     await RunAdaptAsync("-Choisir recommande");
                     await RunAdaptAsync("-SansJeu");
@@ -1595,6 +1926,8 @@ namespace Nuance
                     if (r == MessageBoxResult.Cancel) return;
                     if (r == MessageBoxResult.Yes) await RunAdaptAsync("-Reinitialiser");
                     if (File.Exists(flag)) File.Delete(flag);
+                    // VODKA réglé par défaut (sans larp intégré) : le refus est gardé, il ne revient pas tout seul
+                    if (!Builtin && vodka) { Directory.CreateDirectory(ExtDir); File.WriteAllText(libre, Ext, new UTF8Encoding(false)); }
                     await Refresh();
                     if (r == MessageBoxResult.Yes) Tell(L("Réglages d'origine de « " + name + " » remis ✓", "Original settings of \u201c" + name + "\u201d put back ✓"));
                 }
@@ -1667,32 +2000,17 @@ namespace Nuance
             E<Button>("BtnPlay").Click += async (o, e) =>
             {
                 if (Inf == null) return;
+                if (Ext == null && !Builtin) { ShowNoEngine(); return; }   // pas de moteur : jamais le chemin du larp intégré
                 if (Ext != null)
                 {
                     string lp = Path.Combine(Ext, @"bin\launch.ps1"), game = GameOf(Ext), runner = RunnerOf(Ext);
                     bool ownLauncher = !IsVodka(Ext) && File.Exists(lp) && ValidGame(Path.Combine(Ext, "game-dir.txt")) != "";
-                    if (runner == null || (!ownLauncher && game == "")) { Tell(L("Ce larp ne peut pas être lancé : ", "This larp can't be launched: ") + (runner == null ? L("son programme (larp.exe ou vodka.exe) est introuvable.", "its program (larp.exe or vodka.exe) can't be found.") : L("aucun dossier du jeu n'est réglé (ni dans ce larp, ni dans Nuance).", "no game folder is set (neither in this larp nor in Nuance).")) + L("\n\nChoisis « Nuance (intégré) », ou règle d'abord le dossier du jeu.", "\n\nChoose \u201cNuance (built-in)\u201d, or set the game folder first."), MessageBoxImage.Warning); return; }
+                    if (runner == null || (!ownLauncher && game == "")) { Tell(L("Ce larp ne peut pas être lancé : ", "This larp can't be launched: ") + (runner == null ? L("son programme (larp.exe ou vodka.exe) est introuvable.", "its program (larp.exe or vodka.exe) can't be found.") : L("aucun dossier du jeu n'est réglé (ni dans ce larp, ni dans Nuance).", "no game folder is set (neither in this larp nor in Nuance).")) + (Builtin ? L("\n\nChoisis « Nuance (intégré) », ou règle d'abord le dossier du jeu.", "\n\nChoose \u201cNuance (built-in)\u201d, or set the game folder first.") : L("\n\nRègle d'abord le dossier du jeu (« changer », en bas à gauche).", "\n\nSet the game folder first (\u201cchange\u201d, bottom left).")), MessageBoxImage.Warning); return; }
                     if (Process.GetProcessesByName("larp").Length > 0 || Process.GetProcessesByName("vodka").Length > 0) { Tell(L("Le jeu tourne déjà.", "The game is already running.")); return; }
+                    // VODKA : ses fichiers officiels (D3D12, et DLSS/Streamline sur NVIDIA) d'abord, avec l'accord du joueur
+                    if (IsVodka(Ext) && !await EnsureVodkaRuntimes()) return;
                     E<Button>("BtnPlay").IsEnabled = false; Tb("PlayNote").Text = L("Partie en cours (", "Playing (") + Path.GetFileName(Ext) + L(")… ferme le jeu pour revenir ici.", ")… close the game to come back here.");
-                    string console = "series-x";
-                    if (ExtManaged)
-                    {
-                        await RunAdaptAsync("-SansJeu");   // écrit la valeur sûre dans son settings.ini juste avant de jouer
-                        try { console = S(D(((object[])Inf["crans"])[I(Inf["niveau"])])["console"]); } catch { }
-                    }
-                    string cmd;
-                    if (ownLauncher)
-                    {
-                        bool canS = false; try { canS = File.ReadAllText(lp).Contains("SeriesS"); } catch { }
-                        cmd = "-NoProfile -ExecutionPolicy Bypass -File \"" + lp + "\"" + (console == "series-s" && canS ? " -SeriesS" : "");
-                    }
-                    else
-                    {
-                        string vc = IsVodka(Ext) ? VodkaConfigPath(Ext) : null;
-                        cmd = "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(Bin, "lancer-autre.ps1") + "\" -Exe \"" + runner + "\" -Donnees \"" + DataOf(Ext) + "\" -Cache \"" + CacheOf(Ext) + "\" -Jeu \"" + game + "\" -Journaux \"" + Path.Combine(Ext, "logs") + "\""
-                            + (ExtManaged || !IsVodka(Ext) ? " -Console " + console : "")   // VODKA non réglé par Nuance : sa propre console
-                            + (vc != null ? " -VodkaConfig \"" + vc + "\"" : "");
-                    }
+                    string cmd = await ExtLaunchCmd();
                     var pe = new ProcessStartInfo(Ps, cmd);
                     pe.UseShellExecute = false; pe.CreateNoWindow = true; pe.WorkingDirectory = Ext;
                     Game = Process.Start(pe);

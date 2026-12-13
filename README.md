@@ -1,137 +1,94 @@
 # Nuance
 
-<p align="center"><img src="images/banniere.png" alt="Nuance : lanceur GTA VI sur PC, compatible NVIDIA RTX et AMD Radeon" width="820"></p>
+<p align="center"><img src="images/banniere.png" alt="Nuance : lanceur GTA VI sur PC pour VODKA" width="820"></p>
 
 **Français** · [English](README.en.md)
 
-**Nuance** est un lanceur pour GTA VI (version Xbox Series) sur PC avec [larp](https://github.com/larpcity/larp), la couche de compatibilité. Il regarde ton PC, choisit des réglages **sûrs** pour lui, puis les ajuste après chaque partie.
+**Nuance** est un lanceur pour GTA VI (version Xbox Series) sur PC. Son moteur principal est **[VODKA](https://github.com/skuza-oss/vodka)**, la couche de compatibilité de **skuza** (logiciel libre, GPL-3). Nuance regarde ton PC, choisit des réglages **sûrs** pour lui, lance VODKA avec, puis ajuste ces réglages après chaque partie.
+
+Nuance lance aussi les **builds larp** (compatibilité) : un dossier larp de ton PC, ou le larp intégré d'une ancienne installation de Nuance, qui marche comme avant.
+
+> **Merci à VODKA.** Le jeu tourne grâce à VODKA, de skuza ([github.com/skuza-oss/vodka](https://github.com/skuza-oss/vodka), GPL-3). Nuance ne contient pas VODKA et ne le modifie pas : il lance son programme `vodka.exe` avec des réglages choisis pour ton PC. Pour tout ce qui concerne VODKA lui-même, c'est son dépôt qui fait foi.
 
 ## Notre but : qualité maximum, stabilité maximum, sur chaque PC
 
-Nuance a un seul objectif : **te faire profiter au maximum de l'expérience GTA VI sur PC**, quelle que soit ta configuration.
-
 - **Qualité maximum** : la plus belle image que ton PC peut tenir, sans gaspiller sa puissance.
-- **Stabilité maximum** : une image fluide et régulière, même dans les endroits les plus chargés du jeu, et le moins de plantages possible.
-- **Pour toutes les configurations** : petites et grandes cartes, NVIDIA comme AMD. Nuance trouve le meilleur équilibre pour la tienne, puis l'affine après chaque partie.
-
-Le projet continue d'avancer : chaque version mesure, corrige et améliore, toujours avec ce même but.
-
-## Compatible avec ton PC : NVIDIA RTX et AMD Radeon
-
-Nuance **s'adapte tout seul à chaque PC** : il reconnaît ta carte, lance le bon build de larp et choisit un réglage **sûr** pour elle. Tu n'as rien à régler.
-
-| Ta carte | Build lancé | Image et génération d'images | À l'écran |
-|---|---|---|---|
-| **NVIDIA RTX 50** | build NVIDIA | DLSS Qualité + génération DLSS 3x | **jusqu'à 90 images/s** |
-| **NVIDIA RTX 40** | build NVIDIA | DLSS + génération DLSS 2x | jusqu'à 60 images/s |
-| **NVIDIA RTX 20 / 30** | build NVIDIA | DLSS + génération FSR 2x | jusqu'à 60 images/s |
-| **AMD Radeon RX 6000 / 7000 / 9000** | **build AMD** (larp 4.6 AMD) | FSR + génération FSR 2x | jusqu'à 70 images/s (35 × 2) |
-
-- **Mesuré dans le jeu** sur une **RTX 5080** et sur une **Radeon RX 7900 XTX**. Les autres cartes reçoivent un réglage estimé **avec une marge de sécurité**, que Nuance corrige après tes parties.
-- **Processeur, mémoire, écran, disque** : Nuance en tient compte aussi (par exemple, il réduit un peu la distance d'affichage si le processeur limite).
-- **Cartes sans ray tracing matériel** (GTX, Radeon RX 5000 et plus anciennes) : le jeu ne tourne pas dessus ; Nuance le dit clairement au lieu de lancer pour rien.
-
-
-## 90 images/s avec DLSS
-
-Sur les cartes **RTX 50**, Nuance active tout seul la **génération d'images DLSS 3x** (Multi Frame Generation) :
-
-1. le jeu calcule **30 images/s stables**, avec DLSS Qualité ;
-2. pour chaque image, DLSS en fabrique **2 de plus** ;
-3. résultat : **90 images/s à l'écran**, fluides, **même dans la zone la plus chargée du jeu** (mesuré sur RTX 5080).
-
-| Carte | Génération d'images | À l'écran |
-|---|---|---|
-| **RTX 50** | DLSS 3x | **90 images/s** |
-| RTX 40 | DLSS 2x | 60 images/s |
-| Autres cartes | FSR 2x | 60 images/s |
-
-Les images générées rendent le mouvement plus fluide. La réactivité à la manette reste celle des 30 images calculées, réduite au mieux par NVIDIA Reflex, qui est activé.
-
-> Ce dépôt contient le code du lanceur. Le paquet complet (`Nuance.zip` : Nuance + larp) est dans les [versions](https://github.com/MaxarrH/Nuance/releases/latest). Il ne contient ni le jeu, ni aucun fichier NVIDIA : à l'installation, Nuance télécharge les fichiers officiels NVIDIA depuis le GitHub de NVIDIA.
+- **Stabilité maximum** : une image fluide et régulière, même dans les endroits les plus chargés du jeu.
+- **Pour toutes les configurations** : Nuance part d'un réglage sûr pour ta carte, puis l'affine après chaque partie.
 
 ## Installer
 
-1. Télécharge `Nuance.zip` dans les [versions](https://github.com/MaxarrH/Nuance/releases/latest) et extrais-le où tu veux (un SSD de préférence).
-2. Lance `Nuance.exe`, puis suis les étapes : dossier du jeu (ta propre copie de la version Xbox Series), sauvegardes (facultatif), réglage NVIDIA, fichiers NVIDIA (ces deux dernières étapes ne concernent pas les cartes AMD).
-3. La toute première partie prépare les shaders : 10 à 30 minutes, une seule fois.
+1. Télécharge `Nuance.zip` dans les [versions](https://github.com/MaxarrH/Nuance/releases/latest) et extrais-le où tu veux.
+2. Télécharge **VODKA** sur sa [page officielle](https://github.com/skuza-oss/vodka/releases/latest) et extrais-le où tu veux (à côté de Nuance, sur le Bureau, dans Documents ou Téléchargements : Nuance le trouve tout seul).
+3. Lance `Nuance.exe`. S'il ne trouve pas VODKA, il te le dit et te laisse choisir son dossier (celui qui contient `vodka.exe`).
+4. Choisis le dossier du jeu si Nuance ne le connaît pas (ta propre copie de la version Xbox Series), puis appuie sur **JOUER**.
+5. La toute première partie prépare les shaders : c'est plus long, une seule fois.
 
 Nuance parle français et anglais : il suit la langue de Windows, et le bouton **FR | EN** en haut de la fenêtre la change à tout moment.
 
-Les fichiers NVIDIA téléchargés à l'installation, comme le fait VODKA :
+## Les fichiers officiels, vérifiés
 
-| Fichier | Source officielle |
-|---|---|
-| DLSS 310.9.16 (`nvngx_dlss.dll`, `nvngx_dlssd.dll` et sa licence) | [github.com/NVIDIA/DLSS](https://github.com/NVIDIA/DLSS) |
-| Streamline 2.14.16 (`sl.*.dll`, `nvngx_dlssg.dll` et leurs licences) | [github.com/NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) |
+Le paquet de Nuance ne contient **ni le jeu, ni VODKA, ni aucun fichier NVIDIA ou Microsoft**. À côté de `vodka.exe`, VODKA a besoin de fichiers officiels. S'ils manquent, Nuance affiche **une seule demande** avec la liste des fichiers, leurs sites et la taille totale ; si tu acceptes, il les télécharge chez leur éditeur :
 
-Chaque fichier est vérifié par son empreinte SHA-256 avant d'être utilisé. Pour Streamline, Nuance lit seulement les fichiers utiles dans le kit officiel (environ 10 Mo au lieu de 276 Mo).
+| Fichiers | Pour | Source officielle |
+|---|---|---|
+| Direct3D 12 Agility SDK 1.620.2 (`D3D12\D3D12Core.dll` et ses licences) | toutes les cartes | paquet `Microsoft.Direct3D.D3D12` sur [api.nuget.org](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2) |
+| DLSS 310.9.16 (`nvngx_dlss.dll`, `nvngx_dlssd.dll` et sa licence) | NVIDIA | [github.com/NVIDIA/DLSS](https://github.com/NVIDIA/DLSS) |
+| Streamline 2.14.16 (`sl.*.dll`, `nvngx_dlssg.dll` et leurs licences) | NVIDIA | [github.com/NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) |
+
+- Chaque fichier est vérifié par son **empreinte SHA-256** (les mêmes que celles de VODKA). Au moindre écart, **rien n'est gardé**.
+- Un fichier déjà présent n'est jamais remplacé.
+- Nuance ne télécharge **jamais rien de non officiel** (ni MFG-Unlocker, ni dlssg_sm86, ni OptiScaler).
 
 ## Ce que fait Nuance
 
-- **Il détecte ton PC** : carte graphique et sa mémoire, processeur (cœurs rapides et lents), mémoire vive, écran (taille et fréquence), disque du jeu (SSD ou disque dur).
-- **Il choisit un réglage recommandé sûr** parmi 8 crans, de « Très fluide » (Xbox Series S) à « Maximum » (Xbox Series X en pleine résolution). Le réglage recommandé reste fluide même dans les endroits les plus chargés du jeu ; pour les cartes qui n'ont pas été mesurées, il garde une marge de sécurité.
-- **Il s'ajuste après chaque partie** (au moins 3 minutes dans le monde) :
-  - si 30 images/s n'ont pas tenu et que la carte était au bout, il redescend d'un cran ;
-  - si c'est le processeur qui limitait, il peut réduire un peu la distance d'affichage (case à décocher si tu préfères toute la distance) ;
-  - il ajuste l'attente des pipelines (2 à 5 ms) selon les objets que le jeu a dû sauter ;
-  - il ne monte jamais tout seul, sauf si tu l'autorises.
-- **Il adapte la génération d'images** : DLSS 3x sur RTX 50, DLSS 2x sur RTX 40, FSR 2x sinon (dont toutes les cartes AMD). Sur RTX 20/30, si MFG-Unlocker est déjà sur le PC, une case permet d'utiliser la génération DLSS (coupée par défaut, et coupée toute seule après une erreur DLSS).
-- **Il reprend un larp déjà utilisé** : shaders déjà préparés (copiés, ou partagés s'il manque de place), sauvegardes et dossier du jeu. L'ancien dossier n'est jamais modifié. Sur une Radeon, il propose d'abord le dernier dossier larp AMD 4.6 joué, dont les shaders vont avec le build AMD.
-- **Il importe des sauvegardes** d'un autre larp (ou d'un dossier `saves`) : les tiennes sont d'abord mises de côté dans `sauvegardes-gardees`, rien n'est effacé, et le dossier d'origine n'est pas modifié.
-- **Il peut lancer un autre larp ou VODKA** tel quel, avec ses propres réglages ; ou les régler à sa façon si tu le demandes (une copie de leurs réglages est gardée).
-- **Il parle français et anglais** : bouton FR | EN en haut de la fenêtre.
+- **Il trouve VODKA** sur ton PC et prend le plus récent ; tu peux en choisir un autre, ou un larp, en haut à droite (« Moteur »).
+- **Il détecte ton PC** : carte graphique et sa mémoire, processeur, mémoire vive, écran, disque du jeu.
+- **Il choisit un réglage recommandé sûr** parmi 8 crans, de « Très fluide » (Xbox Series S) à « Maximum » (Xbox Series X en pleine résolution), avec une marge de sécurité pour les cartes qui n'ont pas été mesurées.
+- **Il règle VODKA pour toi** (par défaut, réversible) :
+  - dans son `settings.ini` : mode DLSS/FSR, textures, ombres, distance d'affichage (l'upscaler et la limite de 30 images/s seulement s'ils ne sont pas déjà choisis) ;
+  - au lancement : la résolution de sortie, le modèle DLSS (L sur RTX 40/50, K sur RTX 20/30) et la console (Series X ou S) ;
+  - la génération d'images et Reflex restent ceux de VODKA ; sur RTX 40/50, jamais MFG-Unlocker ;
+  - une copie de ses réglages d'origine est gardée, et « Rendre ses réglages » la remet.
+- **Il s'ajuste après chaque partie** (au moins 3 minutes dans le monde) : il redescend d'un cran si 30 images/s n'ont pas tenu et que la carte était au bout, peut réduire un peu la distance d'affichage si le processeur limite, et ne monte jamais tout seul sauf si tu l'autorises.
+- **Il importe des sauvegardes** d'un autre dossier : les tiennes sont d'abord mises de côté, rien n'est effacé.
 - **Il se met à jour tout seul** depuis ce dépôt : il prévient, et n'installe rien sans un clic.
 
 ## Sécurité
 
-- Nuance **ne touche ni à Windows, ni au BIOS, ni aux pilotes**. Il écrit seulement dans son dossier (et dans les réglages d'un autre larp, uniquement si tu le demandes, avec une copie gardée).
-- La seule exception, sur une carte NVIDIA et seulement si tu cliques Oui : le réglage officiel de larp contre le plantage `0x887A0005` (taille du cache de shaders du pilote).
-- Pour VODKA, Nuance lance seulement `vodka.exe`, **jamais `vodka-launcher.exe`** (sa page « PC Setup » modifie Windows).
-- Les mises à jour viennent uniquement de ce dépôt (`github.com`), en HTTPS, et leur empreinte **SHA-256** est vérifiée avant l'installation. L'ancienne version est gardée (`Nuance.old.exe`).
-- Nuance ne télécharge et ne fournit jamais de fichier non officiel (MFG-Unlocker, etc.) : il utilise seulement ce qui est déjà sur le PC.
-- Les fichiers NVIDIA viennent uniquement des dépôts officiels de NVIDIA sur GitHub, et chacun est vérifié par son empreinte SHA-256.
+- Nuance **ne touche jamais à Windows**, ni au BIOS, ni aux pilotes.
+- Il lance seulement `vodka.exe`, **jamais `vodka-launcher.exe`** (sa page « PC Setup » modifie Windows).
+- Il écrit dans son propre dossier, dans le `settings.ini` de VODKA quand il le règle (copie gardée), et dans le dossier de VODKA seulement les fichiers officiels que tu as acceptés.
+- Les mises à jour de Nuance viennent uniquement de ce dépôt (`github.com`), en HTTPS, avec une empreinte **SHA-256** vérifiée. L'ancienne version est gardée (`Nuance.old.exe`).
 
 Pour couper la recherche de mises à jour : crée un fichier vide `pas-de-mise-a-jour.txt` à côté de `Nuance.exe`.
 
 ## Compatibilité
 
-| Carte | Réglage recommandé |
+| Carte | Réglage recommandé par Nuance |
 |---|---|
-| NVIDIA RTX 5080 | mesuré dans le jeu |
+| NVIDIA RTX 5080 | réglage mesuré dans le jeu |
 | Autres NVIDIA RTX 20/30/40/50 | estimé, avec une marge de sécurité, puis corrigé après les parties |
-| AMD Radeon RX 7900 XTX | build AMD de Nuance ; réglage du profil Best Balance, mesuré dans le jeu |
-| Autres AMD Radeon RX 6000, 7000 et 9000 | build AMD de Nuance ; réglage estimé, avec une marge de sécurité, puis corrigé après les parties |
-| AMD RX 5000 et plus anciennes | sans ray tracing matériel : le jeu risque de ne pas tourner |
-| Puce graphique intégrée (Ryzen, Intel) | ignorée s'il y a une vraie carte ; seule, déconseillée |
-| Intel Arc | démarre avec le build NVIDIA ; des défauts d'image sont possibles |
-| GTX et plus anciennes | sans ray tracing matériel : le jeu risque de ne pas tourner |
+| AMD Radeon RX 6000, 7000, 9000 | estimé, avec une marge de sécurité ; VODKA sur Radeon n'a pas été mesuré par nous |
+| GTX, AMD RX 5000 et plus anciennes | sans ray tracing matériel : le jeu risque de ne pas tourner |
 
-Windows 10 ou 11, avec .NET Framework 4.8 (déjà inclus dans Windows). Rien à installer.
+Windows 10 ou 11, avec .NET Framework 4.8 (déjà inclus dans Windows). Rien à installer pour Nuance lui-même.
 
 ## Configuration de test
 
 - RTX 5080 16 Go, Intel Core i7-14700K, 32 Go de DDR5, écran 2560 × 1440 à 240 Hz, Windows 11.
-- larp v1.3.0 avec les correctifs LarpMH, limite de 30 images/s, génération d'images DLSS 3x.
-- Dans la zone la plus chargée du jeu (allers-retours, 12/12) : DLSS Qualité tient 30 images/s ; Ultra Qualité oscille entre 27 et 29 ; natif descend à 25. C'est ce qui fixe le réglage recommandé.
+- VODKA 0.7.0 (13/12) : 2560 × 1440, DLSS Qualité, génération d'images DLSS, Reflex, limite de 30 images/s, ombres moyennes. Sur cette session, l'image a été plus régulière qu'avec notre build larp aux mêmes réglages (écart entre images plus faible, aucun accroc relevé).
+- Le réglage recommandé pour la RTX 5080 vient des mesures faites dans la zone la plus chargée du jeu (12/12) : DLSS Qualité tient 30 images/s.
+- Les autres cartes, et VODKA sur Radeon, n'ont pas été mesurés par nous.
 
-Pour les cartes AMD :
+## Ancienne installation (avec le larp intégré)
 
-- RX 7900 XTX 24 Go, AMD Ryzen 7 9700X, 32 Go de RAM, écran 2560 × 1440 à 180 Hz, Windows 11, pilote Adrenalin 26.11.2.
-- larp 4.6 AMD (profil Best Balance) : 2560 × 1440, FSR Équilibré, génération d'images FSR 2x, limite de 35 images/s, attente des pipelines 7 ms, Anti-Lag 2.
-- 12 parties d'environ 3 heures au total avec le même build hors de Nuance (12/12) : 35 images/s en médiane, et dans 93 à 98 % des tranches de 5 secondes l'image la plus lente reste sous 30 ms. Pertes de la carte graphique (`0x887A0006`, `0x887A0005`, `0x887A0004`) dans 3 parties sur 12.
-- Lancé par Nuance (12/12, essai court) : protections AMD actives, FSR chargé, shaders repris prêts, 35 images/s en médiane dans le monde, aucune erreur.
+Une installation de Nuance qui contient encore `bin\larp.exe` (ou `bin\amd\larp.exe`) garde « Nuance (intégré) » : il marche exactement comme avant, et VODKA est proposé à côté.
 
 ## Compiler
 
 Double-clic sur `build.cmd` : il utilise le compilateur C# de .NET Framework 4.8 inclus dans Windows. Les scripts de `scripts\` sont mis dans `Nuance.exe`, qui les réécrit dans `bin\` au démarrage.
 
-## Code de larp
-
-`bin\larp.exe` (dans le paquet) est un build de [larp](https://github.com/larpcity/larp) v1.3.0 avec les correctifs LarpMH et les couleurs Nuance. Son code source : [MaxarrH/LarpMH, branche `larpmh/nuance`](https://github.com/MaxarrH/LarpMH/tree/larpmh/nuance). `bin\larp-officiel-v1.3.0.exe` est l'exe officiel de LarpCity, sans modification.
-
-`bin\amd\larp.exe` (dans le paquet, utilisé seulement sur une carte AMD Radeon RX 6000 ou plus récente) est un build de larp 4.6 AMD avec les correctifs du profil Best Balance. Son code source : [MaxarrH/Nuance, branche `larp-amd-46`](https://github.com/MaxarrH/Nuance/tree/larp-amd-46) (GPL-3). Il est accompagné de ses propres `fsr`, `D3D12`, `shader-replace` et `bindings.ini`. Sur NVIDIA, il n'est jamais utilisé.
-
 ## Licence
 
-GPL-3.0-or-later (voir `LICENSE`), comme larp. Les fichiers NVIDIA téléchargés à l'installation restent sous la licence de NVIDIA, fournie avec eux.
+Nuance : GPL-3.0-or-later (voir `LICENSE`). VODKA : GPL-3, de skuza ([github.com/skuza-oss/vodka](https://github.com/skuza-oss/vodka)). Les fichiers NVIDIA et Microsoft téléchargés restent sous la licence de leur éditeur, fournie avec eux.

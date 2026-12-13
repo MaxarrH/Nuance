@@ -1,4 +1,4 @@
-# LarpMH adaptatif (2026-12-13) : lance le jeu avec des reglages adaptes a CE PC, puis les ajuste partie apres partie.
+﻿# LarpMH adaptatif (2026-12-13) : lance le jeu avec des reglages adaptes a CE PC, puis les ajuste partie apres partie.
 #
 #  1. Detection (a chaque lancement, lecture seule) : carte graphique, memoire de la carte, processeur, RAM, ecran.
 #  2. Niveau de depart prudent, d'apres une estimation de la puissance de la carte (table plus bas).
@@ -32,12 +32,17 @@ param(
     # garde dans Nuance> -Partie <son logs\play.log>. Seulement ses lignes de settings.ini (resolution, mode DLSS/FSR, textures,
     # ombres) ; copie d'origine : settings.ini.avant-nuance. La console (Series S/X) est passee a son lanceur par Nuance.
     [switch]$Externe,
+    # -Vodka (avec -Externe) : cet autre larp est VODKA. Il n'a pas de cle resolution dans settings.ini (Nuance lui donne
+    # LARP_RESOLUTION au lancement) ; son upscaler et sa limite d'images sont poses seulement s'ils ne sont pas choisis.
+    [switch]$Vodka,
     [string]$DossierDonnees,
     [string]$EtatFichier,
     [string]$Partie,
     # -Langue en : bilan (BILAN.txt) en anglais ; francais par defaut. L'etat (etat.json) reste toujours en francais.
     [string]$Langue = 'fr',
-    [string]$Carte, [int]$VramMo, [int]$Coeurs, [int]$Fils, [int]$RamGo, [string]$Ecran, [string]$Processeur, [int]$Hz
+    [string]$Carte, [int]$VramMo, [int]$Coeurs, [int]$Fils, [int]$RamGo, [string]$Ecran, [string]$Processeur, [int]$Hz,
+    # Limite de la memoire virtuelle de Windows (RAM + fichier d'echange), en Go ; lue par Nuance
+    [int]$CommitGo
 )
 $ErrorActionPreference = 'Stop'
 $bin = $PSScriptRoot
@@ -97,7 +102,15 @@ $decisionsEn = @(
     @(" ms, memoire de la carte ", " ms, card memory "),
     @("aucune partie a lire", "no session to read"),
     @("auto = non dans adaptatif.ini : le cran ne bouge plus (", "auto = non in adaptatif.ini: the step no longer moves ("),
-    @("niveau impose dans adaptatif.ini : ", "level forced in adaptatif.ini: ")
+    @("niveau impose dans adaptatif.ini : ", "level forced in adaptatif.ini: "),
+    @("PLANTAGE par manque de memoire du PC (RAM et fichier d'echange) : baisser l'image n'aiderait pas, le cran ne change pas. Ferme les programmes lourds (navigateur...) et laisse Windows gerer le fichier d'echange.", "CRASH from lack of PC memory (RAM and page file): lowering the picture would not help, the step stays. Close heavy programs (browser...) and let Windows manage the page file."),
+    @("le jeu s'est arrete avant d'arriver dans le monde (code ", "the game stopped before reaching the world (code "),
+    @("). Deux fois de suite : la prochaine partie demarre en mode sur (cran le plus fluide, sans generation d'images).", "). Twice in a row: the next session starts in safe mode (smoothest step, no frame generation)."),
+    @(") : rien ne change pour l'instant.", "): nothing changes for now."),
+    @(" Un fichier du jeu ou de larp manque (code 0xC0000135) : relance l'installation de Nuance.", " A game or larp file is missing (code 0xC0000135): run Nuance's install again."),
+    @("partie normale apres le mode sur : reglages normaux remis.", "normal session after safe mode: normal settings restored."),
+    @("le jeu a manque de place pour charger les decors (budget de streaming plein) alors que la carte a encore de la memoire : budget de streaming agrandi de ", "the game ran out of room to load the scenery (streaming budget full) while the card still has memory: streaming budget raised by "),
+    @(" %, sans changer de cran.", " %, without changing the step.")
 )
 function Decision-En([string]$d) {
     if ($Langue -ne 'en') { return $d }
@@ -247,6 +260,8 @@ if ($VramMo) { $hw.vramMo = $VramMo }
 if ($Coeurs) { $hw.coeurs = $Coeurs }
 if ($Fils) { $hw.fils = $Fils }
 if ($RamGo) { $hw.ramGo = $RamGo }
+# Memoire virtuelle (commit limit = RAM + fichier d'echange) : lue seulement, Nuance ne touche jamais au fichier d'echange
+$hw.commitGo = $(if ($CommitGo) { $CommitGo } else { try { [int]((Get-CimInstance Win32_OperatingSystem -Property TotalVirtualMemorySize).TotalVirtualMemorySize / 1MB) } catch { 0 } })
 if ($Processeur) { $hw.cpu = $Processeur }
 if ($Ecran -match '^(\d+)x(\d+)$') { $hw.ecranL = [int]$Matches[1]; $hw.ecranH = [int]$Matches[2] }
 if ($Hz) { $hw.hz = $Hz }
@@ -331,6 +346,8 @@ if ($hw.ecranH -ge 2160 -and $score -ge 120 -and $hw.vramMo -ge 16000) { $sortie
 
 # Generation d'images : DLSS (Streamline) sur RTX 40/50, sinon FSR (marche partout, 2x).
 $streamline = Test-Path (Join-Path $bin 'streamline\sl.interposer.dll')
+# VODKA (ou un autre larp) regle par Nuance : ses propres fichiers NVIDIA sont a cote de son programme (dossier parent de son data)
+if ($Externe -and $DossierDonnees) { $racine = Split-Path -Parent $DossierDonnees; if ($racine -and (Test-Path (Join-Path $racine 'streamline\sl.interposer.dll'))) { $streamline = $true } }
 $fgGen = 'fsr'; $fgX = '2x'
 if ($famille -eq 'rtx50' -and $streamline) { $fgGen = 'dlss'; $fgX = '3x' }
 elseif ($famille -eq 'rtx40' -and $streamline) { $fgGen = 'dlss'; $fgX = '2x' }
@@ -446,6 +463,9 @@ if ($Infos) {
         installe = (Test-Path (Join-Path $here 'INSTALLATION.txt')) -and (Test-Path (Join-Path $here 'game-dir.txt'))
         dossierJeu = $(if (Test-Path (Join-Path $here 'game-dir.txt')) { (Get-Content (Join-Path $here 'game-dir.txt') -TotalCount 1).Trim() } else { '' })
         cache = $cacheDir; cachePartage = $cachePartage
+        memoireVirtuelle = [int]$hw.commitGo
+        alerteMemoire = [bool]($hw.commitGo -gt 0 -and $hw.commitGo -lt $(if ($crans[[int]$(if ($impose -ge 0) { $impose } else { $etat.niveau })].console -eq 'series-x') { 26 } else { 18 }))
+        modeSur = [bool]($null -ne $etat.PSObject.Properties['modeSur'] -and $etat.modeSur)
         partieLue = [bool]((Test-Path -LiteralPath $logPath) -and ((Get-Item -LiteralPath $logPath).LastWriteTimeUtc.ToString('o') -ne $etat.dernierJournal))
     }
     # Radeon seulement (sortie NVIDIA inchangee) : build AMD de Nuance et attente fixe de son profil
@@ -460,7 +480,7 @@ function Read-Session([string]$path) {
     $esc = [char]27
     $lines = Get-Content -LiteralPath $path | ForEach-Object { $_ -replace "$esc\[[0-9;]*m", '' }
     $w = New-Object System.Collections.Generic.List[object]
-    $vramPct = 0; $fin = $false; $crash = $null; $affame = $false; $dlssEchec = $false
+    $vramPct = 0; $fin = $false; $crash = $null; $affame = $false; $dlssEchec = $false; $memSys = $null; $refusSec = 0.0; $monde = $false
     foreach ($l in $lines) {
         if ($l -match '([\d.]+) fps, .*?\(([\d.]+) ms preparing.*?(\d+) draws/frame.*?about (\d+)% busy') {
             $d = [int]$Matches[3]
@@ -468,18 +488,20 @@ function Read-Session([string]$path) {
                 $o = [pscustomobject]@{ fps = [double]::Parse($Matches[1], $inv); prep = [double]::Parse($Matches[2], $inv); busy = [int]$Matches[4]; saute = 0.0 }
                 # objets sautes faute de pipeline pret (la fenetre de saut des pipelines)
                 if ($l -match 'dropped per frame: ([\d.]+) without a host pipeline') { $o.saute = [double]::Parse($Matches[1], $inv) }
-                $w.Add($o)
+                $w.Add($o); $monde = $true
             }
         }
         if ($l -match "the card's own in use (\d+) MB of a budget of (\d+) MB") { $p = 100.0 * [int]$Matches[1] / [math]::Max(1, [int]$Matches[2]); if ($p -gt $vramPct) { $vramPct = $p } }
         if ($l -match 'title: ending') { $fin = $true }
         if (-not $crash -and $l -match '0x887A000[56]|device (removed|lost|hung)|DEVICE_REMOVED|panicked at') { $crash = $l.Trim() }
-        if ($l -match 'starves streaming|stream budget .* starve') { $affame = $true }
+        if ($l -match 'starves streaming|stream budget .* starve|budget of \d+ MB was asked for at launch, and \d+ streamed loads') { $affame = $true }
+        if ($l -match 'streamed memory: (\d+) refusals? of .*in the last (\d+) s') { $rs = [double]$Matches[1] / [math]::Max(1, [int]$Matches[2]); if ($rs -gt $refusSec) { $refusSec = $rs } }
+        if (-not $memSys -and $l -match 'os error 1455|memory allocation of \d+ bytes failed|E_OUTOFMEMORY|paging file is too small') { $memSys = $l.Trim() }
         if ($l -match '0xBAD00004|0xBAD00001|DLSS frame generation is off for the rest of the run|DLSS Frame Generation stays off') { $dlssEchec = $true }
     }
     # La premiere minute dans le monde est ignoree (chargement, shaders encore en preparation)
     $jeu = @($w | Select-Object -Skip 12)
-    $r = [ordered]@{ minutes = $jeu.Count * 5 / 60.0; tenu = 0.0; p10 = 0.0; carteP90 = 0; prepMed = 0.0; vramPct = $vramPct; fin = $fin; crash = $crash; affame = $affame; sautes = 0.0; dlssEchec = $dlssEchec }
+    $r = [ordered]@{ minutes = $jeu.Count * 5 / 60.0; tenu = 0.0; p10 = 0.0; carteP90 = 0; prepMed = 0.0; vramPct = $vramPct; fin = $fin; crash = $crash; affame = $affame; sautes = 0.0; dlssEchec = $dlssEchec; memSys = $memSys; refusSec = $refusSec; monde = $monde }
     if ($jeu.Count -gt 0) {
         $f = @($jeu.fps | Sort-Object); $b = @($jeu.busy | Sort-Object); $pr = @($jeu.prep | Sort-Object)
         $r.tenu = @($jeu | Where-Object { $_.fps -ge 29.0 }).Count / [double]$jeu.Count
@@ -513,13 +535,32 @@ if ((Test-Path -LiteralPath $logPath) -and -not $nouveau) {
             $mfgOn = $false; $fgGen = 'fsr'; $fgX = '2x'
             $mfgNote = " Generation d'images DLSS (MFG-Unlocker) en echec pendant la partie : Nuance revient a la generation FSR (recochable dans Nuance)."
         }
-        if ($s.crash) {
+        $code = [int64]$(if ($null -ne $etat.PSObject.Properties['dernierCode']) { $etat.dernierCode } else { 0 })
+        $codeHex = '0x{0:X8}' -f ([int64]$code -band [int64]4294967295)
+        foreach ($kv in @(@('avantMonde', 0), @('modeSur', $false), @('streamPlus', 0))) { if ($null -eq $etat.PSObject.Properties[$kv[0]]) { $etat | Add-Member -NotePropertyName $kv[0] -NotePropertyValue $kv[1] } }
+        $etaitSur = [bool]$etat.modeSur
+        if ($s.monde -and -not $s.crash -and -not $s.memSys) { $etat.avantMonde = 0; $etat.modeSur = $false }
+        if ($s.memSys) {
+            # Manque de RAM ou de memoire virtuelle : ce n'est pas la carte graphique, baisser l'image n'y change rien
+            $etat.bonnes = 0
+            $decision = "PLANTAGE par manque de memoire du PC (RAM et fichier d'echange) : baisser l'image n'aiderait pas, le cran ne change pas. Ferme les programmes lourds (navigateur...) et laisse Windows gerer le fichier d'echange."
+        } elseif ($s.crash) {
             $etat.niveau = [math]::Max(0, $avant - 1); $etat.plafond = [math]::Min([int]$etat.plafond, $avant - 1); $etat.bonnes = 0
             $decision = "PLANTAGE de la carte pendant la partie ($($s.crash)) : un cran plus bas, et ce cran n'est plus retente."
+        } elseif (-not $s.monde -and $code -ne 0) {
+            # Arret avant le monde avec un code d'erreur : deux fois de suite -> mode sur au prochain lancement
+            $etat.avantMonde = [int]$etat.avantMonde + 1
+            if ([int]$etat.avantMonde -ge 2) { $etat.modeSur = $true; $decision = "le jeu s'est arrete avant d'arriver dans le monde (code $codeHex). Deux fois de suite : la prochaine partie demarre en mode sur (cran le plus fluide, sans generation d'images)." }
+            else { $decision = "le jeu s'est arrete avant d'arriver dans le monde (code $codeHex) : rien ne change pour l'instant." }
+            if (([int64]$code -band [int64]4294967295) -eq [int64]3221225781) { $decision += " Un fichier du jeu ou de larp manque (code 0xC0000135) : relance l'installation de Nuance." }
         } elseif ([int]$etat.parties -le 1 -and -not $Journal) {
             $decision = "premiere partie avec ce build : les shaders se preparent encore pendant le jeu, elle ne compte pas. $txt"
         } elseif ($s.minutes -lt $MinutesMin) {
             $decision = "partie trop courte dans le monde ($('{0:N1}' -f $s.minutes) min, il en faut $MinutesMin) : rien ne change."
+        } elseif (($s.affame -or $s.refusSec -ge 10000) -and $s.vramPct -lt 90 -and [int]$etat.streamPlus -lt 2 -and $s.minutes -ge $MinutesMin -and $crans[$avant].console -eq 'series-x' -and $hw.vramMo -gt 0 -and $hw.vramMo -le 12500) {
+            # Budget de streaming plein (refus de chargement) alors que la carte a encore de la place : on agrandit le budget avant de baisser le cran
+            $etat.streamPlus = [int]$etat.streamPlus + 1; $etat.bonnes = 0
+            $decision = "le jeu a manque de place pour charger les decors (budget de streaming plein) alors que la carte a encore de la memoire : budget de streaming agrandi de $(25 * [int]$etat.streamPlus) %, sans changer de cran. $txt"
         } elseif ($s.vramPct -ge 97 -or $s.affame) {
             $etat.niveau = [math]::Max(0, $avant - 1); $etat.plafond = [math]::Min([int]$etat.plafond, $avant - 1); $etat.bonnes = 0
             $decision = "memoire de la carte pleine ($('{0:N0}' -f $s.vramPct) %) : un cran plus bas. $txt"
@@ -542,6 +583,7 @@ if ((Test-Path -LiteralPath $logPath) -and -not $nouveau) {
             $etat.bonnes = 0
             $decision = "tout tient, sans assez de marge pour monter : on garde ce cran. $txt"
         }
+        if ($etaitSur -and -not $etat.modeSur) { $decision = "partie normale apres le mode sur : reglages normaux remis. " + $decision }
         $decision += $mfgNote
         # Reglages fins, seulement sur une partie qui compte (assez longue, pas la premiere, pas un plantage)
         $compte = -not $s.crash -and $s.minutes -ge $MinutesMin -and -not ([int]$etat.parties -le 1 -and -not $Journal)
@@ -570,9 +612,12 @@ if ((Test-Path -LiteralPath $logPath) -and -not $nouveau) {
     }
 }
 $niveau = [int]$etat.niveau
+$modeSur = [bool]($null -ne $etat.PSObject.Properties['modeSur'] -and $etat.modeSur)
 if (-not $auto) { $decision = "auto = non dans adaptatif.ini : le cran ne bouge plus ($decision)" }
 if ($impose -ge 0) { $niveau = [math]::Min($impose, $crans.Count - 1); $decision = "niveau impose dans adaptatif.ini : $impose" }
 if (-not $auto -and $impose -lt 0) { $niveau = [int]$etat.niveau }
+# Mode sur (deux arrets avant le monde) : cran 0 pour cette partie seulement, le cran enregistre ne change pas
+if ($modeSur) { $niveau = 0 }
 
 # ---------------------------------------------------------------- 4. reglages du cran
 $c = $crans[$niveau]
@@ -582,8 +627,10 @@ $want['picture|upscaler_mode'] = $c.mode
 $want['picture|texture_detail'] = $textures
 # Autre larp : sa generation d'images et son Reflex restent les siens (ses fichiers DLSS/Streamline peuvent differer)
 if (-not $Externe) { $want['picture|frame_generator'] = $fgGen; $want['picture|frame_generation'] = $fgX }
+if ($modeSur -and -not $Externe) { $want['picture|frame_generation'] = 'off'; Say (T 'Mode sur (deux arrets avant le monde) : cran le plus fluide, sans generation d''images. Une partie normale remet les reglages.' 'Safe mode (two stops before the world): smoothest step, no frame generation. One normal session restores the settings.') 'Yellow' }
 if ($hw.vendeur -eq 'nvidia' -and -not $Externe) { $want['picture|reflex'] = 'on' }
-if ($c.console -eq 'series-x') { $want['picture|resolution'] = "${sortieL}x${sortieH}" } else { $want['picture|resolution'] = '1920x1080' }
+$resolutionCran = $(if ($c.console -eq 'series-x') { "${sortieL}x${sortieH}" } else { '1920x1080' })
+if (-not ($Externe -and $Vodka)) { $want['picture|resolution'] = $resolutionCran }   # VODKA : LARP_RESOLUTION, donne par Nuance au lancement
 $want['untested|directional_shadow_quality'] = 'medium'
 $want['untested|local_shadow_quality'] = 'medium'
 if ($buildAmd) {
@@ -633,6 +680,22 @@ function Set-Key([string]$section, [string]$key, [string]$value) {
 }
 $ecrit = @{}; if ($etat.ecrit) { $etat.ecrit.PSObject.Properties | ForEach-Object { $ecrit[$_.Name] = [string]$_.Value } }
 $manuels = New-Object System.Collections.Generic.List[string]; foreach ($m in @($etat.manuels)) { if ($m) { $manuels.Add([string]$m) } }
+if ($Externe -and $Vodka) {
+    # VODKA : upscaler (DLSS sur RTX, FSR ailleurs) et limite de 30 images/s seulement s'ils ne sont pas encore choisis
+    # (absents ou default) : sans upscaler, le mode DLSS/FSR du cran n'aurait aucun effet. Deja poses par Nuance : suivis
+    # comme les autres (un changement fait dans le jeu est garde).
+    foreach ($kv in @(@('picture|upscaler', $upscaler), @('picture|frame_rate', '30'))) {
+        $sec, $key = $kv[0] -split '\|', 2
+        $now = (Find-Key $sec $key)[1]
+        if ($ecrit.ContainsKey($kv[0]) -or -not $now -or $now -eq 'default') { $want[$kv[0]] = $kv[1] }
+    }
+    # Cle resolution ecrite par un Nuance plus ancien : VODKA ne la connait pas ; retiree si personne ne l'a changee depuis
+    if ($ecrit.ContainsKey('picture|resolution')) {
+        $f = Find-Key 'picture' 'resolution'
+        if ($f[0] -ge 0 -and $f[1] -eq $ecrit['picture|resolution']) { $lines.RemoveAt([int]$f[0]) }
+        $ecrit.Remove('picture|resolution')
+    }
+}
 foreach ($k in $want.Keys) {
     $section, $key = $k -split '\|', 2
     $now = (Find-Key $section $key)[1]
@@ -648,7 +711,7 @@ $nl = "`r`n"; if (Test-Path -LiteralPath $settingsPath) { if (-not ([IO.File]::R
 [IO.File]::WriteAllText($settingsPath, (([string[]]$lines) -join $nl) + $nl, (New-Object System.Text.UTF8Encoding $false))
 $etat.ecrit = [pscustomobject]$ecrit
 $etat.manuels = @($manuels)
-if ($auto -and $impose -lt 0) { $etat.niveau = $niveau }
+if ($auto -and $impose -lt 0 -and -not $modeSur) { $etat.niveau = $niveau }
 
 # ---------------------------------------------------------------- 5. variables du lancement
 $gameFile = Join-Path $here 'game-dir.txt'
@@ -703,7 +766,14 @@ if ($buildAmd) {
 }
 $args_ = @('--console', $c.console)
 # Budget de streaming : recommandation larp pour les cartes de 12 Go et moins en Series X
-if ($c.console -eq 'series-x' -and $hw.vramMo -gt 0 -and $hw.vramMo -le 12500) { $args_ += @('--stream-budget', [string][math]::Max(2000, [int]($hw.vramMo / 4))) }
+if ($c.console -eq 'series-x' -and $hw.vramMo -gt 0 -and $hw.vramMo -le 12500) {
+    # Le jeu veut ~6236 Mo en Series X. Un budget trop petit = des millions de chargements refuses (objets moins detailles ou absents).
+    # Valeurs tirees de la place libre mesuree le 13/12 (memoire hors streaming + 8 % de marge) ; +25 % par cran de streamPlus.
+    $sb = $(if ($hw.vramMo -ge 11000) { 4700 } elseif ($hw.vramMo -ge 9500) { 4600 } elseif ($hw.vramMo -ge 7500) { 3300 } else { 2500 })
+    $sp = $(if ($null -ne $etat.PSObject.Properties['streamPlus']) { [int]$etat.streamPlus } else { 0 })
+    $sb = [int][math]::Min(6236, $sb * (1 + 0.25 * $sp))
+    $args_ += @('--stream-budget', [string]$sb)
+}
 
 # ---------------------------------------------------------------- 6. bilan
 $report.Clear()
@@ -719,7 +789,7 @@ if ($famille -eq 'gtx') { Say (T 'ATTENTION : carte sans ray tracing materiel (G
 if ($integreeSeule) { Say (T 'ATTENTION : seule une carte graphique integree au processeur a ete trouvee : le jeu risque de ne pas tourner.' 'WARNING: only graphics built into the processor were found: the game may not run.') 'Yellow' }
 Say ((T "Derniere partie : " "Last session: ") + (Decision-En $decision))
 Say ((T "Attente des pipelines : {0} ms ; distance d'affichage : {1}{2}" "Pipeline wait: {0} ms; view distance: {1}{2}") -f $(if ($buildAmd) { 7 } else { $etat.attente }), $want["untested|$cleDistance"], $(if ($distAuto) { T ' (ajustee si le processeur limite)' ' (adjusted if the processor is the limit)' } else { T ' (reglage automatique coupe)' ' (automatic setting off)' }))
-Say ((T "Cran {0} sur 7 (depart {1}, plafond {2}) : {3}, image envoyee en {4}, generation d'images {5} {6}, textures {7}, modele DLSS {8}, limite {9} images/s" "Step {0} of 7 (start {1}, ceiling {2}): {3}, picture sent at {4}, frame generation {5} {6}, textures {7}, DLSS model {8}, limit {9} fps") -f $niveau, $depart, $etat.plafond, $nomsCrans[$niveau], $want['picture|resolution'], $fgGen, $fgX, $textures, $(if ($preset) { $preset } else { '-' }), $limite) 'Green'
+Say ((T "Cran {0} sur 7 (depart {1}, plafond {2}) : {3}, image envoyee en {4}, generation d'images {5} {6}, textures {7}, modele DLSS {8}, limite {9} images/s" "Step {0} of 7 (start {1}, ceiling {2}): {3}, picture sent at {4}, frame generation {5} {6}, textures {7}, DLSS model {8}, limit {9} fps") -f $niveau, $depart, $etat.plafond, $nomsCrans[$niveau], $resolutionCran, $fgGen, $fgX, $textures, $(if ($preset) { $preset } else { '-' }), $limite) 'Green'
 foreach ($m in $manuels) { Say ((T "  garde tel quel (change par toi) : " "  kept as is (changed by you): ") + $m) }
 for ($i = 0; $i -lt $crans.Count; $i++) { Say ((T "  cran {0} : cout estime {1:N1} ms {2}" "  step {0}: estimated cost {1:N1} ms {2}") -f $nomsCrans[$i], (Cout $i), $(if ($i -eq $niveau) { T '<- maintenant' '<- now' } elseif ($i -gt $etat.plafond) { T '(au-dessus du plafond)' '(above the ceiling)' } else { '' })) }
 if (@($etat.historique).Count) { Say (T 'Historique :' 'History:'); @($etat.historique) | Select-Object -Last 8 | ForEach-Object { Say ("  " + (Decision-En $_)) } }
@@ -751,6 +821,8 @@ $null = $p.Handle
 $p.WaitForExit()
 Get-Content "$log.err" | Add-Content $log
 Remove-Item -LiteralPath "$log.err"
+# Code de sortie du jeu, lu a la prochaine analyse (plantage avant le monde, fichier manquant...)
+try { $e2 = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json; $e2 | Add-Member -NotePropertyName dernierCode -NotePropertyValue ([int64]$p.ExitCode) -Force; $e2 | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $statePath -Encoding utf8 } catch { }
 # L'etat note la partie comme pas encore lue : elle le sera au prochain lancement
 Write-Host "Partie terminee (code $($p.ExitCode)). Nuance ajuste les reglages d'apres cette partie ; le bilan detaille est dans BILAN.txt." -ForegroundColor Cyan
 exit $p.ExitCode

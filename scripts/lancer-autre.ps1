@@ -5,6 +5,10 @@
 # VODKA : son lanceur pose des reglages LARP_* au demarrage (generation d'images DLSS sur RTX 20/30 par MFG-Unlocker
 # ou le paquet INT8, modele DLSS, console, contenus achetes...). On les refait ici a l'identique a partir de son
 # launcher-config.json (-VodkaConfig), d'apres son code (launcher/src-tauri/src/process.rs, v0.7.0), sans lancer son lanceur.
+# VODKA regle par Nuance (-Gere) : ce que VODKA lit au lancement et pas dans settings.ini vient de Nuance et passe avant
+# son launcher-config.json : resolution de sortie (LARP_RESOLUTION), modele DLSS (LARP_DLSS_PRESET, aucun hors RTX) et
+# console (--console). MFG-Unlocker : seulement sur RTX 20/30 (comme avant) ; jamais sur RTX 40/50 (generation d'images
+# DLSS native) ni hors NVIDIA.
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$Donnees,
@@ -14,6 +18,11 @@ param(
     # vide : la console choisie dans VODKA (ou Series X) ; sinon celle de Nuance (larp regle par Nuance)
     [ValidateSet('', 'series-x', 'series-s')][string]$Console = '',
     [string]$VodkaConfig = '',
+    # VODKA regle par Nuance : -Gere -Resolution <LxH> [-DlssPreset <lettre>] -Famille <rtx50|rtx40|rtx30|rtx20|amd|...>
+    [switch]$Gere,
+    [string]$Resolution = '',
+    [string]$DlssPreset = '',
+    [string]$Famille = '',
     # Essai : affiche les reglages et la ligne de commande, ne lance rien
     [switch]$Montrer
 )
@@ -65,13 +74,21 @@ if ($vodka) {
     $xmult = $null
     if ($set['frame_generator'] -eq 'xess') { switch ($set['frame_generation']) { '2x' { $xmult = '2' } '3x' { $xmult = '3' } '4x' { $xmult = '4' } } }
     if ($xmult) { $env:LARP_XESS_FG = $xmult }
-    elseif ((Opt 'useMfgUnlocker' $true) -and $sl) {
+    # Regle par Nuance : MFG-Unlocker seulement sur RTX 20/30 (regle d'avant : option de VODKA et fichier deja sur le PC) ;
+    # jamais sur RTX 40/50 (generation d'images DLSS native) ni sur une carte non NVIDIA
+    elseif ((Opt 'useMfgUnlocker' $true) -and $sl -and -not ($Gere -and $Famille -notin 'rtx20', 'rtx30')) {
         $m = [string](Opt 'mfgUnlocker' '')
         if (-not $m) { foreach ($c in (Join-Path $dir 'mfg\MFGUnlocker.dll'), (Join-Path $Jeu 'bin\mfg\MFGUnlocker.dll')) { if (Test-Path -LiteralPath $c) { $m = $c; break } } }
         if ($m -and (Test-Path -LiteralPath $m)) { $env:LARP_MFG_UNLOCKER = $m }
     }
-    $res = [string](Opt 'resolution' 'default'); if ($res -and $res -ne 'default') { $env:LARP_RESOLUTION = $res }
-    $pre = [string](Opt 'dlssPreset' 'default'); if ($pre -and $pre -ne 'default') { $env:LARP_DLSS_PRESET = $pre }
+    if ($Gere) {
+        # valeurs de Nuance (sa sortie et son modele DLSS : L sur RTX 40/50, K sur RTX 20/30, aucun ailleurs)
+        if ($Resolution -match '^\d{3,5}x\d{3,5}$') { $env:LARP_RESOLUTION = $Resolution }
+        if ($DlssPreset -match '^[A-Za-z]$') { $env:LARP_DLSS_PRESET = $DlssPreset.ToUpperInvariant() }
+    } else {
+        $res = [string](Opt 'resolution' 'default'); if ($res -and $res -ne 'default') { $env:LARP_RESOLUTION = $res }
+        $pre = [string](Opt 'dlssPreset' 'default'); if ($pre -and $pre -ne 'default') { $env:LARP_DLSS_PRESET = $pre }
+    }
     $i8 = [string](Opt 'dlssInt8' 'off')
     if ($i8 -and $i8 -ne 'off') { $env:LARP_DLSS_INT8 = $i8; $d8 = Find-Runtime 'dlss-int8' 'dlssg_sm86.dll'; $env:LARP_DLSS_INT8_DIR = $(if ($d8) { $d8 } else { Join-Path $dir 'dlss-int8' }) }
     $owned = @(); if (Opt 'ultimateEdition' $false) { $owned += '9PN4LLBR8RCH' }; if (Opt 'viceCityPack' $false) { $owned += '9PLVSSH8849X' }
@@ -110,6 +127,7 @@ if (-not $intro) { $args_ += '-skipToIIS' }
 
 if ($Montrer) {
     "programme : $Exe"
+    "regle par Nuance : $(if ($Gere) { 'oui' } else { 'non' })$(if ($vodka -and $VodkaConfig) { " ; launcher-config.json : $VodkaConfig" })"
     "arguments : $($args_ -join ' ')"
     Get-ChildItem env:LARP_* | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }
     return

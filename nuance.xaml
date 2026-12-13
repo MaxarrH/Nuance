@@ -96,7 +96,7 @@
         <TextBlock Text="GTA VI sur PC, réglé pour ton ordinateur" FontSize="14" Foreground="{StaticResource Muted}" Margin="2,2,0,0"/>
       </StackPanel>
       <!-- le larp qui sera lancé : cliquable pour en changer -->
-      <Button x:Name="BtnLarp" HorizontalAlignment="Right" VerticalAlignment="Center" Cursor="Hand" ToolTip="Changer de larp" MaxWidth="460">
+      <Button x:Name="BtnLarp" HorizontalAlignment="Right" VerticalAlignment="Center" Cursor="Hand" ToolTip="Changer de moteur" MaxWidth="460">
         <Button.Template><ControlTemplate TargetType="Button">
           <Border x:Name="b" Background="#1A1E28" BorderBrush="#2C3242" BorderThickness="1" CornerRadius="12" Padding="16,9">
             <ContentPresenter/></Border>
@@ -104,7 +104,7 @@
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#8B7CF6"/><Setter TargetName="b" Property="Background" Value="#1D1A33"/></Trigger>
           </ControlTemplate.Triggers></ControlTemplate></Button.Template>
         <StackPanel>
-          <TextBlock FontSize="10" FontWeight="SemiBold" Foreground="#8B93A7"><Run Text="LARP UTILISÉ"/><Run Text="   ·   changer ▾" Foreground="#C9BEFF"/></TextBlock>
+          <TextBlock FontSize="10" FontWeight="SemiBold" Foreground="#8B93A7"><Run Text="MOTEUR"/><Run Text="   ·   changer ▾" Foreground="#C9BEFF"/></TextBlock>
           <TextBlock x:Name="LarpName" Text="Nuance (intégré)" FontSize="15" FontWeight="SemiBold" Foreground="#E8EAF0" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
           <TextBlock x:Name="Chip" Text="build LarpMH · base v1.3.0" FontSize="11" Foreground="#8B93A7" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
@@ -225,6 +225,31 @@
       <StackPanel Grid.Column="1" Margin="24,0,0,0" VerticalAlignment="Center" Width="280">
         <Button x:Name="BtnPlay" Style="{StaticResource Play}" Content="JOUER  ▶" HorizontalAlignment="Stretch"/>
         <TextBlock x:Name="PlayNote" FontSize="12" Foreground="{StaticResource Muted}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0"/>
+      </StackPanel>
+    </Grid>
+
+    <!-- premier ecran sans moteur : aucun VODKA trouve (et pas de larp integre) -->
+    <Grid x:Name="NoEngine" Grid.Row="1" Grid.RowSpan="4" Background="#0F1115" Visibility="Collapsed">
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="620" Margin="0,0,0,30">
+        <TextBlock Text="NUANCE" FontSize="46" FontWeight="Black" Foreground="{StaticResource Accent}" HorizontalAlignment="Center"/>
+        <TextBlock Text="Nuance utilise VODKA" FontSize="26" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,10,0,0"/>
+        <TextBlock FontSize="14" Foreground="#B9C0D4" TextWrapping="Wrap" TextAlignment="Center" Margin="0,12,0,0" LineHeight="21"
+          Text="VODKA (de skuza, logiciel libre GPL-3) fait tourner le jeu. Nuance le lance avec des réglages sûrs pour ton PC, ajustés après chaque partie."/>
+        <Border Margin="0,22,0,0" Background="#171A21" BorderBrush="#262B36" BorderThickness="1" CornerRadius="14" Padding="22,16">
+          <StackPanel>
+            <TextBlock FontSize="13" Foreground="#FFC46B" TextWrapping="Wrap"
+              Text="Aucun dossier VODKA trouvé sur ce PC (à côté de Nuance, sur le Bureau, dans Documents ou Téléchargements)."/>
+            <TextBlock FontSize="13" Foreground="#C8CDDA" TextWrapping="Wrap" Margin="0,10,0,0" LineHeight="20"
+              Text="1. Télécharge VODKA sur sa page officielle (GitHub) et décompresse-le où tu veux.&#x0a;2. Choisis son dossier : celui qui contient vodka.exe."/>
+            <TextBlock FontSize="12" Foreground="#8B93A7" TextWrapping="Wrap" Margin="0,10,0,0" LineHeight="18"
+              Text="Nuance lance seulement vodka.exe, jamais vodka-launcher.exe. S'il manque des fichiers officiels (Microsoft, NVIDIA), Nuance te demande avant de les télécharger et vérifie chacun."/>
+          </StackPanel>
+        </Border>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,24,0,0">
+          <Button x:Name="BtnGetVodka" Style="{StaticResource Btn}" Content="Télécharger VODKA" FontSize="14" Padding="22,11" Margin="0,0,12,0" ToolTip="Ouvre la page officielle de VODKA sur GitHub (Nuance ne télécharge rien ici)"/>
+          <Button x:Name="BtnPickVodka" Style="{StaticResource Play}" Content="Choisir mon dossier VODKA" FontSize="14" Padding="22,11"/>
+        </StackPanel>
+        <Button x:Name="BtnOtherLarp" Style="{StaticResource Link}" Content="ou lancer un autre larp (compatibilité)…" HorizontalAlignment="Center" Margin="0,16,0,0"/>
       </StackPanel>
     </Grid>
 
