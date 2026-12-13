@@ -6,6 +6,16 @@
 
 **Nuance** is a launcher for GTA VI (Xbox Series build) on PC with [larp](https://github.com/larpcity/larp), the compatibility layer. It looks at your PC, picks **safe** settings for it, then tunes them after each session.
 
+## Our goal: maximum quality, maximum stability, on every PC
+
+Nuance has one aim: **to give you the best possible GTA VI experience on PC**, whatever your setup.
+
+- **Maximum quality**: the best image your PC can hold, without wasting its power.
+- **Maximum stability**: smooth, steady frames, even in the busiest areas of the game, and as few crashes as possible.
+- **For every setup**: small and big cards, NVIDIA and AMD alike. Nuance finds the best balance for yours, then refines it after each session.
+
+The project keeps moving: each version measures, fixes and improves, always with the same goal.
+
 ## Fits your PC: NVIDIA RTX and AMD Radeon
 
 Nuance **adapts to every PC by itself**: it recognises your card, launches the right larp build and picks a **safe** setting for it. There is nothing for you to tune.
