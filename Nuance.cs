@@ -28,8 +28,8 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Nuance")]
 [assembly: AssemblyCompany("LarpMH")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later (larp / LarpMH)")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 namespace Nuance
 {
@@ -72,7 +72,8 @@ namespace Nuance
         Process Game;
         readonly DispatcherTimer SaveTimer = new DispatcherTimer(), GameTimer = new DispatcherTimer();
         bool CaptureLancer, CaptureMaj;
-        string TestNvidia;
+        string TestNvidia, TestImport; // --test-import "source|destination|rapport"
+        bool CaptureSaves;
         readonly string Capture, SimCarte, SimVram, SimEcran, TestAncien, TestReprise, CaptureSplash, CaptureChoix;
         static readonly string[] Noms = { "Très fluide", "Fluide", "Léger", "Équilibré", "Net", "Beau", "Très beau", "Maximum" };
         static readonly Dictionary<string, string> Modes = new Dictionary<string, string> {
@@ -94,6 +95,8 @@ namespace Nuance
                 if (args[i] == "--test-ancien") TestAncien = args[i + 1];
                 if (args[i] == "--test-reprise") TestReprise = args[i + 1];
                 if (args[i] == "--test-nvidia") TestNvidia = args[i + 1];
+                if (args[i] == "--test-import") TestImport = args[i + 1];
+                if (args[i] == "--capture-sauvegardes") { CaptureChoix = args[i + 1]; CaptureSaves = true; }
                 if (args[i] == "--capture-chargement") CaptureSplash = args[i + 1];
                 if (args[i] == "--capture-choix") CaptureChoix = args[i + 1];
                 if (args[i] == "--capture-maj") { Capture = args[i + 1]; CaptureMaj = true; }
@@ -134,6 +137,14 @@ namespace Nuance
                     File.WriteAllLines(Path.Combine(TestNvidia, "test-nvidia.txt"), lines, new UTF8Encoding(true));
                     Win.Close(); return;
                 }
+                if (TestImport != null)
+                {
+                    // Vérification sans clic : importe les sauvegardes de <source> vers le larp <destination>, écrit le rapport, puis quitte.
+                    var a = TestImport.Split('|');
+                    string r = await Task.Run(() => ImportSaves(SavesRoot(a[0]), Path.Combine(DataOf(a[1]), "7952987A"), Path.GetFileName(a[1])));
+                    File.WriteAllText(a[2], r, new UTF8Encoding(true));
+                    Win.Close(); return;
+                }
                 if (TestReprise != null)
                 {
                     // Vérification sans clic : reprend l'ancien larp donné (copie), écrit le rapport, puis quitte.
@@ -150,7 +161,8 @@ namespace Nuance
                 if (CaptureChoix != null)
                 {
                     var l = await Task.Run(() => FindOldLarps());
-                    ChooseOldLarp(l, CaptureChoix, CaptureLancer, Ext ?? Integre); Win.Close(); return;
+                    if (CaptureSaves) l = l.Where(d => SavesRoot(d) != null).ToList();
+                    ChooseOldLarp(l, CaptureChoix, CaptureLancer, Ext ?? Integre, CaptureSaves); Win.Close(); return;
                 }
                 var clock = Stopwatch.StartNew();
                 if (Capture == null) StartBar();
@@ -679,7 +691,7 @@ namespace Nuance
             }
             var play = E<Button>("BtnPlay");
             if (Ext != null) { play.Content = "JOUER  ▶"; Tb("PlayNote").Text = "Lance " + Path.GetFileName(Ext) + (ExtManaged ? ", réglé par Nuance." : " tel quel."); }
-            else if (B(Inf["installe"])) { play.Content = "JOUER  ▶"; Tb("PlayNote").Text = "Lance Nuance (intégré) ; reviens ici après."; }
+            else if (B(Inf["installe"])) { play.Content = "JOUER  ▶"; Tb("PlayNote").Text = "Lance Nuance (intégré). Reviens ici après la partie."; }
             else { play.Content = "INSTALLER"; Tb("PlayNote").Text = "Une seule fois : 3 petites étapes."; }
             Loading = false;
         }
@@ -1026,9 +1038,16 @@ namespace Nuance
         // Renvoie le dossier choisi, "" pour « aucun ». captureTo : dessine la fenêtre dans une image puis la ferme (vérification).
         const string Integre = "*nuance*";
         // launch = true : choisir le larp à LANCER (Nuance intégré en premier). Renvoie Integre, un dossier, ou null (annulé).
-        string ChooseOldLarp(List<string> list, string captureTo, bool launch = false, string current = null)
+        string ChooseOldLarp(List<string> list, string captureTo, bool launch = false, string current = null, bool savesMode = false)
         {
             var dlg = (Window)XamlReader.Parse(ChoixXaml);
+            if (savesMode)
+            {
+                ((TextBlock)dlg.FindName("Title")).Text = "Importer des sauvegardes";
+                ((TextBlock)dlg.FindName("Desc")).Text = "Choisis d'où viennent les sauvegardes. Elles remplacent celles du larp « " + (Ext == null ? "Nuance (intégré)" : Path.GetFileName(Ext)) + " », mais les tiennes sont d'abord mises de côté (rien n'est effacé). Le dossier d'origine n'est pas modifié.";
+                ((Button)dlg.FindName("None")).Content = "Annuler";
+                ((Button)dlg.FindName("Ok")).Content = "Importer celles-ci";
+            }
             if (launch)
             {
                 ((TextBlock)dlg.FindName("Title")).Text = "Quel larp lancer ?";
@@ -1072,7 +1091,7 @@ namespace Nuance
                     cv.Child = new TextBlock { Text = "VODKA", FontSize = 11, Foreground = Hex("#FFC46B") };
                     head.Children.Add(cv);
                 }
-                if (i == 0 && !launch)
+                if (i == 0 && !launch && !savesMode)
                 {
                     var chip = new Border { Background = Hex("#2A2350"), CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(10, 1, 0, 0) };
                     chip.Child = new TextBlock { Text = "★ conseillé", FontSize = 11, Foreground = Hex("#C9BEFF") };
@@ -1088,7 +1107,8 @@ namespace Nuance
                 if (!game && IsVodka(d)) { var vg = VodkaPath(d, "gameDir"); game = vg != null && File.Exists(Path.Combine(vg, "game_scarlett_master.exe")); }
                 facts.Text = "shaders : calcul…" + (saves ? "   ·   sauvegardes ✓" : "") + (game ? "   ·   jeu ✓" : "");
                 facts.Tag = (saves ? "   ·   sauvegardes ✓" : "") + (game ? "   ·   jeu ✓" : "");
-                sp.Children.Add(facts); sizes.Add(facts);
+                if (savesMode) { facts.Text = SavesInfo(SavesRoot(d)); facts.Tag = ""; }
+                sp.Children.Add(facts); sizes.Add(savesMode ? null : facts);
                 sp.Children.Add(new TextBlock { Text = d, FontSize = 11, Foreground = Hex("#5A6275"), Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
                 lb.Items.Add(new ListBoxItem { Content = sp });
             }
@@ -1110,8 +1130,13 @@ namespace Nuance
             none.Click += (o, e) => { result = launch ? null : ""; dlg.DialogResult = false; };
             other.Click += (o, e) =>
             {
-                string f = PickFolder("Choisis ton ancien dossier larp (celui qui contient bin\\larp.exe)");
+                string f = PickFolder(savesMode ? "Choisis le dossier qui contient les sauvegardes (un dossier larp, son dossier data, ou un dossier saves)" : "Choisis ton ancien dossier larp (celui qui contient bin\\larp.exe)");
                 if (f == null) return;
+                if (savesMode)
+                {
+                    if (SavesRoot(f) == null) { MessageBox.Show(dlg, "Pas de sauvegarde GTA VI dans ce dossier.\n\nChoisis un dossier larp, son dossier data, ou le dossier saves lui-même.", "Nuance", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+                    result = f; dlg.DialogResult = true; return;
+                }
                 if (!IsLarpFolder(f)) { MessageBox.Show(dlg, "Ce n'est pas un dossier larp (pas de bin\\larp.exe).", "Nuance", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
                 result = f; dlg.DialogResult = true;
             };
@@ -1130,8 +1155,90 @@ namespace Nuance
                 return null;
             }
             bool okd = dlg.ShowDialog() == true;
-            if (launch) return okd ? result : null;
+            if (launch || savesMode) return okd && result != "" ? result : null;
             return okd ? result : "";
+        }
+
+        // ------------------------------------------------------------ importer des sauvegardes
+        // Dossier « 7952987A » (celui qui contient saves) à partir d'un dossier larp/VODKA, de son data, du dossier 7952987A ou de saves.
+        static string SavesRoot(string d)
+        {
+            if (string.IsNullOrEmpty(d) || !Directory.Exists(d)) return null;
+            var c = new List<string>();
+            if (IsLarpFolder(d)) c.Add(Path.Combine(DataOf(d), "7952987A"));
+            c.Add(Path.Combine(d, @"data\7952987A")); c.Add(Path.Combine(d, "7952987A")); c.Add(d);
+            if (Path.GetFileName(d.TrimEnd('\\')).Equals("saves", StringComparison.OrdinalIgnoreCase)) c.Add(Path.GetDirectoryName(d.TrimEnd('\\')));
+            foreach (var x in c)
+                if (x != null && Directory.Exists(Path.Combine(x, "saves")) && Directory.EnumerateFiles(Path.Combine(x, "saves"), "*", SearchOption.AllDirectories).Any()) return x;
+            return null;
+        }
+        static string SavesInfo(string root)
+        {
+            if (root == null) return "pas de sauvegarde";
+            try
+            {
+                var fs = new DirectoryInfo(Path.Combine(root, "saves")).GetFiles("*", SearchOption.AllDirectories);
+                var last = fs.Max(f => f.LastWriteTime);
+                return fs.Length + " fichiers de sauvegarde   ·   dernière le " + last.ToString("dd/MM/yyyy à HH:mm");
+            }
+            catch { return "sauvegardes ✓"; }
+        }
+        static bool Robo(string src, string dst, bool mirror)
+        {
+            var psi = new ProcessStartInfo("robocopy.exe", "\"" + src + "\" \"" + dst + "\" " + (mirror ? "/MIR" : "/E") + " /R:1 /W:1 /NFL /NDL /NJH /NJS /NP");
+            psi.UseShellExecute = false; psi.CreateNoWindow = true;
+            using (var p = Process.Start(psi)) { p.WaitForExit(); return p.ExitCode < 8; }
+        }
+        static int CountFiles(string d) { return Directory.Exists(d) ? Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Count() : 0; }
+        // Copie de sécurité des sauvegardes actuelles dans <Nuance>\sauvegardes-gardees\<date> <larp>, puis copie exacte de la source
+        // (saves et storage). Renvoie le rapport ; commence par « ERREUR » si quelque chose a échoué (rien n'est effacé dans ce cas).
+        string ImportSaves(string src, string dst, string name)
+        {
+            if (src == null) return "ERREUR : pas de sauvegarde dans la source.";
+            if (string.Equals(Path.GetFullPath(src).TrimEnd('\\'), Path.GetFullPath(dst).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return "ERREUR : la source et la destination sont le même dossier.";
+            if (Process.GetProcessesByName("larp").Length > 0 || Process.GetProcessesByName("vodka").Length > 0) return "ERREUR : le jeu tourne. Ferme-le d'abord.";
+            var rep = new List<string> { "Source : " + src, "Destination : " + dst };
+            string keep = null;
+            if (CountFiles(Path.Combine(dst, "saves")) + CountFiles(Path.Combine(dst, "storage")) > 0)
+            {
+                keep = Path.Combine(Here, "sauvegardes-gardees", DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss") + " " + name);
+                foreach (var d in new[] { "saves", "storage" })
+                    if (Directory.Exists(Path.Combine(dst, d)))
+                    {
+                        if (!Robo(Path.Combine(dst, d), Path.Combine(keep, d), false) || CountFiles(Path.Combine(keep, d)) != CountFiles(Path.Combine(dst, d)))
+                            return "ERREUR : la copie de sécurité de tes sauvegardes a échoué (" + Path.Combine(keep, d) + "). Rien n'a été importé.";
+                    }
+                rep.Add("Copie de sécurité : " + keep + " (" + CountFiles(keep) + " fichiers)");
+            }
+            else rep.Add("Pas de sauvegarde avant l'import : pas de copie de sécurité nécessaire.");
+            foreach (var d in new[] { "saves", "storage" })
+            {
+                string s = Path.Combine(src, d), t = Path.Combine(dst, d);
+                if (!Directory.Exists(s)) continue;
+                if (!Robo(s, t, true) || CountFiles(t) != CountFiles(s))
+                    return "ERREUR : la copie de « " + d + " » a échoué." + (keep != null ? " Tes sauvegardes d'avant sont dans " + keep : "");
+                rep.Add(d + " : " + CountFiles(t) + " fichiers importés");
+            }
+            rep.Insert(0, "OK");
+            return string.Join("\n", rep);
+        }
+        async Task ImportSavesClick()
+        {
+            if (Game != null || Process.GetProcessesByName("larp").Length > 0 || Process.GetProcessesByName("vodka").Length > 0) { Tell("Ferme d'abord le jeu."); return; }
+            string dst = Ext == null ? Path.Combine(Here, @"data\7952987A") : Path.Combine(DataOf(Ext), "7952987A");
+            string name = Ext == null ? "Nuance" : Path.GetFileName(Ext);
+            var l = await Task.Run(() => FindOldLarps());
+            l = l.Where(d => { var sr = SavesRoot(d); return sr != null && !string.Equals(Path.GetFullPath(sr).TrimEnd('\\'), Path.GetFullPath(dst).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); }).ToList();
+            string pick = ChooseOldLarp(l, null, false, null, true);
+            if (pick == null) return;
+            string src = SavesRoot(pick);
+            if (!Ask("Importer ces sauvegardes ?\n\nDepuis : " + src + "\n(" + SavesInfo(src) + ")\n\nVers : " + name + "\n\n• Tes sauvegardes actuelles sont d'abord copiées dans le dossier « sauvegardes-gardees » de Nuance : rien n'est effacé.\n• Ensuite, elles sont remplacées par celles-ci.\n• Le dossier d'origine n'est pas modifié.")) return;
+            ShowSplash("Import des sauvegardes…", "copie de sécurité puis copie");
+            string r = await Task.Run(() => ImportSaves(src, dst, name));
+            HideSplash();
+            try { File.AppendAllText(Path.Combine(Here, "INSTALLATION.txt"), "\r\n=== Import de sauvegardes (" + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + ") ===\r\n" + r.Replace("\n", "\r\n") + "\r\n", new UTF8Encoding(true)); } catch { }
+            if (r.StartsWith("OK")) Tell("Sauvegardes importées ✓\n\n" + r.Substring(3));
+            else Tell(r, MessageBoxImage.Warning);
         }
 
         async Task TakeOverFrom(string old, List<string> report)
@@ -1295,6 +1402,12 @@ namespace Nuance
                 segs.Children.Add(seg);
                 stars.Children.Add(new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, FontSize = 11, Foreground = Hex("#C9BEFF") });
             }
+            E<Button>("BtnSaves").Click += async (o, e) => await ImportSavesClick();
+            // menu « Plus » : s'ouvre et se ferme au clic ; chaque action le ferme d'abord
+            var more = E<System.Windows.Controls.Primitives.Popup>("MoreMenu"); DateTime moreClosed = DateTime.MinValue;
+            more.Closed += (o, e) => moreClosed = DateTime.Now;
+            E<Button>("BtnMore").Click += (o, e) => { if ((DateTime.Now - moreClosed).TotalMilliseconds > 250) more.IsOpen = !more.IsOpen; };
+            foreach (var n in new[] { "BtnShortcut", "BtnReset" }) E<Button>(n).PreviewMouseLeftButtonUp += (o, e) => more.IsOpen = false;
             E<Button>("BtnLarp").Click += async (o, e) =>
             {
                 if (Game != null) return;

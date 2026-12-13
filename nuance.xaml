@@ -37,6 +37,25 @@
           <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.4"/></Trigger>
         </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
+    <Style x:Key="Link" TargetType="Button">
+      <Setter Property="Foreground" Value="#C9BEFF"/><Setter Property="FontSize" Value="12"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <TextBlock x:Name="t" Text="{TemplateBinding Content}" Background="#00000000"/>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="t" Property="TextDecorations" Value="Underline"/><Setter TargetName="t" Property="Foreground" Value="#E2DCFF"/></Trigger>
+        </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+      <Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+    </Style>
+    <Style x:Key="MenuRow" TargetType="Button">
+      <Setter Property="Foreground" Value="#E8EAF0"/><Setter Property="FontSize" Value="13"/><Setter Property="Cursor" Value="Hand"/><Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="b" Background="#00000000" CornerRadius="8" Padding="14,9">
+          <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center"/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#2C3342"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.45"/></Trigger>
+        </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    </Style>
     <Style x:Key="Chrome" TargetType="Button" BasedOn="{StaticResource Btn}">
       <Setter Property="Background" Value="#00000000"/><Setter Property="BorderBrush" Value="#00000000"/><Setter Property="Padding" Value="12,4"/><Setter Property="FontSize" Value="14"/>
     </Style>
@@ -164,20 +183,32 @@
       </Border>
     </Grid>
 
-    <!-- bas -->
+    <!-- bas : dossier du jeu + actions (les rares dans « Plus ») ; JOUER dans sa propre colonne -->
     <Grid Grid.Row="4" Margin="0,20,0,0">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <StackPanel VerticalAlignment="Center">
-        <TextBlock x:Name="GameDir" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" MaxWidth="460" HorizontalAlignment="Left"/>
-        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-          <Button x:Name="BtnDir" Style="{StaticResource Btn}" Content="Dossier du jeu…" Margin="0,0,8,0"/>
-          <Button x:Name="BtnBilan" Style="{StaticResource Btn}" Content="Bilan détaillé" Margin="0,0,8,0"/>
-          <Button x:Name="BtnShortcut" Style="{StaticResource Btn}" Content="Raccourci sur le Bureau" Margin="0,0,8,0"/>
-          <Button x:Name="BtnReset" Style="{StaticResource Btn}" Content="Tout remettre à zéro"/>
+        <StackPanel Orientation="Horizontal">
+          <TextBlock x:Name="GameDir" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" MaxWidth="520" VerticalAlignment="Center"/>
+          <Button x:Name="BtnDir" Style="{StaticResource Link}" Content="changer" Margin="10,0,0,0" ToolTip="Choisir le dossier du jeu (celui qui contient game_scarlett_master.exe)"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+          <Button x:Name="BtnBilan" Style="{StaticResource Btn}" Content="Bilan détaillé" Margin="0,0,8,0" ToolTip="Tout ce que Nuance a mesuré et décidé"/>
+          <Button x:Name="BtnSaves" Style="{StaticResource Btn}" Content="Importer des sauvegardes…" Margin="0,0,8,0" ToolTip="Copier les sauvegardes d'un autre larp (les tiennes sont d'abord mises de côté)"/>
+          <Button x:Name="BtnMore" Style="{StaticResource Btn}" Content="Plus  ▾" ToolTip="Autres actions"/>
+          <Popup x:Name="MoreMenu" PlacementTarget="{Binding ElementName=BtnMore}" Placement="Top" VerticalOffset="-6" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+            <Border Background="#1A1E28" BorderBrush="#2C3242" BorderThickness="1" CornerRadius="12" Padding="6" MinWidth="230">
+              <StackPanel>
+                <Button x:Name="BtnShortcut" Style="{StaticResource MenuRow}" Content="Raccourci sur le Bureau"/>
+                <Border Height="1" Background="#262B36" Margin="8,6"/>
+                <Button x:Name="BtnReset" Style="{StaticResource MenuRow}" Foreground="#FF8A8A" Content="Tout remettre à zéro…"/>
+              </StackPanel>
+            </Border>
+          </Popup>
         </StackPanel>
       </StackPanel>
-      <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center">
-        <Button x:Name="BtnPlay" Style="{StaticResource Play}" Content="JOUER  ▶"/>
-        <TextBlock x:Name="PlayNote" FontSize="12" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" Margin="0,8,0,0"/>
+      <StackPanel Grid.Column="1" Margin="24,0,0,0" VerticalAlignment="Center" Width="280">
+        <Button x:Name="BtnPlay" Style="{StaticResource Play}" Content="JOUER  ▶" HorizontalAlignment="Stretch"/>
+        <TextBlock x:Name="PlayNote" FontSize="12" Foreground="{StaticResource Muted}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0"/>
       </StackPanel>
     </Grid>
 

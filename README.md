@@ -30,6 +30,7 @@ Chaque fichier est vérifié par son empreinte SHA-256 avant d'être utilisé. P
   - il ne monte jamais tout seul, sauf si tu l'autorises.
 - **Il adapte la génération d'images** : DLSS 3x sur RTX 50, DLSS 2x sur RTX 40, FSR 2x sinon. Sur RTX 20/30, si MFG-Unlocker est déjà sur le PC, une case permet d'utiliser la génération DLSS (coupée par défaut, et coupée toute seule après une erreur DLSS).
 - **Il reprend un larp déjà utilisé** : shaders déjà préparés (copiés, ou partagés s'il manque de place), sauvegardes et dossier du jeu. L'ancien dossier n'est jamais modifié.
+- **Il importe des sauvegardes** d'un autre larp (ou d'un dossier `saves`) : les tiennes sont d'abord mises de côté dans `sauvegardes-gardees`, rien n'est effacé, et le dossier d'origine n'est pas modifié.
 - **Il peut lancer un autre larp ou VODKA** tel quel, avec ses propres réglages ; ou les régler à sa façon si tu le demandes (une copie de leurs réglages est gardée).
 - **Il se met à jour tout seul** depuis ce dépôt : il prévient, et n'installe rien sans un clic.
 
