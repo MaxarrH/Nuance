@@ -1,11 +1,26 @@
 # Nuance
 
+<p align="center"><img src="images/banner-en.png" alt="Nuance: GTA VI PC launcher, NVIDIA RTX and AMD Radeon" width="820"></p>
+
 [Français](README.md) · **English**
 
 **Nuance** is a launcher for GTA VI (Xbox Series build) on PC with [larp](https://github.com/larpcity/larp), the compatibility layer. It looks at your PC, picks **safe** settings for it, then tunes them after each session.
 
-<p align="center"><b>⚡ 90 FPS on screen with DLSS ⚡</b><br>
-<sub>RTX 50 · DLSS 3x frame generation · DLSS Quality · 2560 × 1440</sub></p>
+## Fits your PC: NVIDIA RTX and AMD Radeon
+
+Nuance **adapts to every PC by itself**: it recognises your card, launches the right larp build and picks a **safe** setting for it. There is nothing for you to tune.
+
+| Your card | Build launched | Image and frame generation | On screen |
+|---|---|---|---|
+| **NVIDIA RTX 50** | NVIDIA build | DLSS Quality + DLSS 3x frame generation | **up to 90 FPS** |
+| **NVIDIA RTX 40** | NVIDIA build | DLSS + DLSS 2x frame generation | up to 60 FPS |
+| **NVIDIA RTX 20 / 30** | NVIDIA build | DLSS + FSR 2x frame generation | up to 60 FPS |
+| **AMD Radeon RX 6000 / 7000 / 9000** | **AMD build** (larp 4.6 AMD) | FSR + FSR 2x frame generation | up to 70 FPS (35 × 2) |
+
+- **Measured in the game** on an **RTX 5080** and on a **Radeon RX 7900 XTX**. Other cards get an estimated setting **with a safety margin**, which Nuance corrects after your sessions.
+- **Processor, memory, screen, drive**: Nuance takes them into account too (for example, it lowers the draw distance a little if the processor is the limit).
+- **Cards without hardware ray tracing** (GTX, Radeon RX 5000 and older): the game does not run on them; Nuance says so clearly instead of launching for nothing.
+
 
 ## 90 FPS with DLSS
 
