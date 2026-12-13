@@ -405,7 +405,7 @@ pub(crate) extern "system" fn increment_size(_: This, kind: u32) -> u32 {
 /// What our render target views hold: the resource and the view
 /// description, turned into a host view when a command uses them.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RtvRecord {
     tag: u32,
     described: u32,
@@ -467,6 +467,7 @@ pub(crate) extern "system" fn create_rtv(
     desc: *const [u32; 6],
     handle: u64,
 ) {
+    let _spike = crate::spikes::timed(crate::spikes::Cat::View);
     if handle == 0 {
         return;
     }
@@ -489,6 +490,7 @@ pub(crate) extern "system" fn create_dsv(
     desc: *const [u32; 6],
     handle: u64,
 ) {
+    let _spike = crate::spikes::timed(crate::spikes::Cat::View);
     create_rtv(this, resource, desc, handle);
     if handle != 0 {
         // SAFETY: just written by `create_rtv`.
@@ -1256,6 +1258,8 @@ fn write_record(handle: u64, view: View) -> bool {
 /// (not 0); in a view's slot (32 bytes) with the five words `carried`
 /// after them ([`Record::carried`]).
 fn write_words(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) {
+    // A view made straight into a persistent table in a rewrite.
+    crate::tablefill::will_write(handle, 1);
     let _writing = writing(handle);
     match carried {
         Some([a, b, c, d, e]) => {
@@ -1600,6 +1604,7 @@ fn words<const N: usize>(desc: *const [u32; N]) -> Option<[u32; N]> {
 
 /// Device method.
 pub(crate) extern "system" fn create_cbv(_: This, desc: *const [u32; 4], handle: u64) {
+    let _spike = crate::spikes::timed(crate::spikes::Cat::View);
     let _zone = larp_tracy::zone_fine!("views: the title creates a view");
     if let Some([lo, hi, size, _]) = words(desc) {
         let address = u64::from(lo) | u64::from(hi) << 32;
@@ -1614,6 +1619,7 @@ pub(crate) extern "system" fn create_srv(
     desc: *const [u32; 10],
     handle: u64,
 ) {
+    let _spike = crate::spikes::timed(crate::spikes::Cat::View);
     let _zone = larp_tracy::zone_fine!("views: the title creates a view");
     record(handle, View::Shader(resource as usize, words(desc)));
 }
@@ -1626,6 +1632,7 @@ pub(crate) extern "system" fn create_uav(
     desc: *const [u32; 10],
     handle: u64,
 ) {
+    let _spike = crate::spikes::timed(crate::spikes::Cat::View);
     let _zone = larp_tracy::zone_fine!("views: the title creates a view");
     let view = View::Unordered(resource as usize, counter as usize, words(desc));
     record(handle, view);
@@ -1640,6 +1647,7 @@ pub(crate) extern "system" fn create_placed_srv(
     desc: *const [u32; 16],
     handle: u64,
 ) {
+    let _spike = crate::spikes::timed(crate::spikes::Cat::View);
     let _zone = larp_tracy::zone_fine!("views: the title creates a view");
     if let (Some(resource), Some(desc)) = (words(resource), words(desc)) {
         let resource = crate::resource::placed_desc_key(&resource);
@@ -1691,6 +1699,9 @@ fn event_record(handle: u64, view: View) {
     let carried = stage::carry(&host, i, generation);
     #[cfg(feature = "diagnostics")]
     RECORDS[EVENT_WRITES].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // A persistent table's lock, if this is one's slot in a rewrite, before
+    // the host heap's lock below, not under it.
+    crate::tablefill::will_write(handle, 1);
     apart_from_makings(handle, || {
         crate::texevents::slot_writing(handle, u64::from(generation) << 32 | u64::from(i));
         write_words(handle, i, generation, Some(carried));
@@ -1730,6 +1741,7 @@ pub(crate) extern "system" fn create_placed_uav(
     desc: *const [u32; 16],
     handle: u64,
 ) {
+    let _spike = crate::spikes::timed(crate::spikes::Cat::View);
     let _zone = larp_tracy::zone_fine!("views: the title creates a view");
     if let (Some(resource), Some(desc)) = (words(resource), words(desc)) {
         let resource = crate::resource::placed_desc_key(&resource);
@@ -1790,6 +1802,10 @@ pub(crate) extern "system" fn copy_simple(_: This, count: u32, dst: u64, src: u6
         // the last slot back where the destination overlaps the source past
         // its start, as a copy of the whole range would.
         let back = dst > src && dst < src + len;
+        // Before the first slot changes (`crate::list::thin`).
+        if kind == VIEWS_KIND {
+            crate::tablefill::will_write(dst, len);
+        }
         for k in 0..u64::from(count) {
             let at = (if back { u64::from(count) - 1 - k } else { k }) * step;
             let _writing = writing(dst + at);

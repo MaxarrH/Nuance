@@ -259,8 +259,16 @@ fn submit_cut(this: This, lists: &[This]) {
         // Sent to the card and not waited for: their host sides are taken
         // from the title's lists (which it may reset before they have run)
         // and come back, with their tables' slots, when they are settled.
-        let (taken, order) = crate::list::detach(&lists[..first]);
-        host.execute_late(taken, order, crate::queues::for_kind(queue(this).kind), [0; 2]);
+        // Large submissions are split into closed groups (`sendprep`, larpcity
+        // #3326) so the GPU starts executing earlier groups while later groups
+        // prepare. `LARP_SEND_AS_PREPARED=0` sends them whole, as before.
+        let kind = crate::queues::for_kind(queue(this).kind);
+        if crate::host::sendprep::wanted() {
+            crate::host::sendprep::execute(host, &lists[..first], kind);
+        } else {
+            let (taken, order) = crate::list::detach(&lists[..first]);
+            host.execute_late(taken, order, kind, [0; 2]);
+        }
     } else if first > 0 {
         let now: Vec<_> = lists[..first]
             .iter()
@@ -690,6 +698,14 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     if let Some(host) = crate::host::host() {
         // SAFETY: the title passes `count` lists.
         let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
+        // Lists whose calls are written down: the lists of ours made from them.
+        let made;
+        let lists = if crate::list::thin_on() {
+            made = crate::list::thin_submitted(lists);
+            &made[..]
+        } else {
+            lists
+        };
         larp_tracy::title_thread_name("title: submits");
         let _zones = crate::submitzones::enter(crate::submitzones::Place::Queue);
         #[cfg(feature = "diagnostics")]

@@ -451,6 +451,69 @@ pub extern "C" fn _register_thread_local_exe_atexit_callback(_callback: usize) {
 const ERROR_MOD_NOT_FOUND: u32 = 126;
 const ERROR_PROC_NOT_FOUND: u32 = 127;
 
+const THREAD_PRIORITY_TIME_CRITICAL: i32 = 15;
+const DEFAULT_TITLE_PRIORITY_MAX: i32 = 1;
+
+/// `LARP_TITLE_PRIORITY_MAX` (`-1..=2`, default `1`; `off`/`none`: as asked).
+/// Ported from MiniXS (JustCity): title threads asking for HIGHEST (2) get
+/// ABOVE_NORMAL, so they do not starve the layer's translating and
+/// submitting threads; TIME_CRITICAL is kept.
+fn parse_title_priority_max(raw: Option<&str>) -> Option<i32> {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Some(DEFAULT_TITLE_PRIORITY_MAX);
+    };
+    if matches!(s.to_ascii_lowercase().as_str(), "off" | "none") {
+        return None;
+    }
+    Some(s.parse::<i32>().unwrap_or(DEFAULT_TITLE_PRIORITY_MAX).clamp(-1, 2))
+}
+
+fn title_priority_max() -> Option<i32> {
+    static MAX: std::sync::OnceLock<Option<i32>> = std::sync::OnceLock::new();
+    *MAX.get_or_init(|| parse_title_priority_max(std::env::var("LARP_TITLE_PRIORITY_MAX").ok().as_deref()))
+}
+
+fn clamped_title_priority(asked: i32, max: Option<i32>) -> i32 {
+    if asked == THREAD_PRIORITY_TIME_CRITICAL {
+        return asked;
+    }
+    match max {
+        Some(cap) => asked.min(cap),
+        None => asked,
+    }
+}
+
+/// The title's `SetThreadPriority`, capped by [`title_priority_max`].
+pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
+    let given = clamped_title_priority(priority, title_priority_max());
+    static SEEN: std::sync::Mutex<Vec<(i32, i32)>> = std::sync::Mutex::new(Vec::new());
+    {
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if !seen.contains(&(priority, given)) {
+            seen.push((priority, given));
+            tracing::info!(asked = priority, given, "SetThreadPriority: {priority} -> {given} (LARP_TITLE_PRIORITY_MAX)");
+        }
+    }
+    host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32)(thread, given)
+}
+
+#[cfg(test)]
+mod title_priority_tests {
+    use super::*;
+
+    #[test]
+    fn highest_is_capped_and_time_critical_kept() {
+        let max = parse_title_priority_max(None);
+        assert_eq!(max, Some(1));
+        assert_eq!(clamped_title_priority(2, max), 1);
+        assert_eq!(clamped_title_priority(1, max), 1);
+        assert_eq!(clamped_title_priority(-2, max), -2);
+        assert_eq!(clamped_title_priority(15, max), 15);
+        assert_eq!(parse_title_priority_max(Some("off")), None);
+        assert_eq!(clamped_title_priority(2, None), 2);
+    }
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "kernel",
@@ -482,6 +545,7 @@ pub(crate) fn module() -> HleModule {
             hle_export!(terminate),
             hle_export!(_invalid_parameter_noinfo_noreturn),
             hle_export!(TerminateProcess),
+            hle_export!(SetThreadPriority),
             hle_export!(SetUnhandledExceptionFilter),
             hle_export!(__p___argc),
             hle_export!(__p___argv),

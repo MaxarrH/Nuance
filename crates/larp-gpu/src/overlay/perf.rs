@@ -28,6 +28,10 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 /// Toggles of the panel so far, odd while it shows; [`UNREAD`] until the
 /// environment was read.
 static TOGGLES: AtomicU32 = AtomicU32::new(UNREAD);
+
+/// While the panel shows: only the mini counter (rate and frame time), as
+/// in v1.1.8 (`LARP_PERF_OVERLAY=mini`, or F9's first press).
+static SMALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const UNREAD: u32 = u32::MAX;
 
 /// [`TOGGLES`], read from the environment the first time.
@@ -36,18 +40,30 @@ fn toggles() -> u32 {
     if t != UNREAD {
         return t;
     }
-    let on = std::env::var("LARP_PERF_OVERLAY").is_ok_and(|v| !matches!(v.trim(), "" | "0"));
+    let v = std::env::var("LARP_PERF_OVERLAY").unwrap_or_default();
+    let on = !matches!(v.trim(), "" | "0");
+    if on && matches!(v.trim().to_ascii_lowercase().as_str(), "mini" | "small" | "petit") {
+        SMALL.store(true, Ordering::Release);
+    }
     let _ = TOGGLES.compare_exchange(UNREAD, u32::from(on), Ordering::AcqRel, Ordering::Acquire);
     TOGGLES.load(Ordering::Acquire)
 }
 
-/// Shows the panel if it is hidden, hides it if it shows.
+/// The next of hidden, mini counter, whole panel (F9).
 pub fn toggle() {
     toggles();
     // Under the sampler's lock, so that a panel being made as it is hidden
     // is not shown after.
     let _sampler = sampler::lock();
-    if TOGGLES.fetch_add(1, Ordering::AcqRel).wrapping_add(1) % 2 == 0 {
+    let shown = TOGGLES.load(Ordering::Acquire) % 2 == 1;
+    if !shown {
+        SMALL.store(true, Ordering::Release);
+        TOGGLES.fetch_add(1, Ordering::AcqRel);
+    } else if SMALL.load(Ordering::Acquire) {
+        // Stays shown: the next refresh draws the whole panel.
+        SMALL.store(false, Ordering::Release);
+    } else {
+        TOGGLES.fetch_add(1, Ordering::AcqRel);
         super::hide_corner();
     }
 }
@@ -82,7 +98,10 @@ mod sampler {
 
     use super::super::{Band, Panel, Row, Span, Tone};
     use crate::hostmem::{Place, Pool};
-    use super::{BUSY, COPIED, Ordering, PRESENTS, TOGGLES, toggles};
+    use super::{BUSY, COPIED, Ordering, PRESENTS, SMALL, TOGGLES, toggles};
+
+    /// The mini counter's width in characters.
+    const SMALL_COLUMNS: u16 = 21;
 
     /// The panel's width in characters, enough for "resolution" and a
     /// render and output size of 4K. The graph has a bar for each three
@@ -529,10 +548,19 @@ mod sampler {
                     after += width + 1;
                 }
                 head.push(span(after, "fps", Tone::Dim));
-                head.push(right(format!("{:.1} ms", sum / n as f32), Tone::Value));
+                if SMALL.load(Ordering::Acquire) {
+                    let ms = format!("{:.1} ms", sum / n as f32);
+                    let at = SMALL_COLUMNS.saturating_sub(larp_core::i18n::display_width(&ms) as u16);
+                    head.push(span(at, ms, Tone::Value));
+                } else {
+                    head.push(right(format!("{:.1} ms", sum / n as f32), Tone::Value));
+                }
             } else {
                 head.push(span(0, "-", Tone::Dim));
                 head.push(span(3, "fps", Tone::Dim));
+            }
+            if SMALL.load(Ordering::Acquire) {
+                return Panel { columns: SMALL_COLUMNS, rows: vec![Row { band: Band::Head, spans: head }] };
             }
             // The PC and the card: the processor with the process's private
             // memory in the PC's physical memory and the frame time; the

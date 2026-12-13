@@ -19,7 +19,7 @@
 
 use super::{
     A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
-    RIGHT_STICK, UP, VIEW, X, Y,
+    RIGHT_STICK, TOUCHPAD, UP, VIEW, X, Y,
 };
 
 const SONY: u16 = 0x054C;
@@ -599,7 +599,7 @@ const BUTTONS: [(usize, u8, u32); 11] = [
     (1, 0x20, MENU), // options
     (1, 0x40, LEFT_STICK),
     (1, 0x80, RIGHT_STICK),
-    (2, 0x02, VIEW), // touchpad click
+    (2, 0x02, TOUCHPAD), // touchpad click: the F10 menu
 ];
 
 /// The pad in one input report, `None` for a report of another kind.
@@ -1631,7 +1631,7 @@ mod tests {
         report[7] = 0x02; // touchpad click
         report[8] = 128; // L2 halfway
         let pad = parse(Sony::DualSense, &report, true).unwrap();
-        assert_eq!(pad.buttons, B | DOWN | VIEW);
+        assert_eq!(pad.buttons, B | DOWN | TOUCHPAD);
         assert!((pad.left_trigger - 0.5).abs() < 0.01);
     }
 
@@ -1674,7 +1674,7 @@ mod tests {
         full.resize(78, 0);
         let pad = parse(Sony::DualSense, &full, true).unwrap();
         assert_eq!(pad, parse(Sony::DualSense, &usb, false).unwrap());
-        assert_eq!(pad.buttons, Y | LEFT_STICK | VIEW);
+        assert_eq!(pad.buttons, Y | LEFT_STICK | TOUCHPAD);
         assert_eq!(
             (pad.left_x, pad.left_y, pad.right_x, pad.right_y),
             (1.0, -1.0, -1.0, -1.0)
@@ -1698,7 +1698,7 @@ mod tests {
         usb[8] = 0;
         usb[9] = 255;
         let pad = parse(Sony::DualShock4, &usb, false).unwrap();
-        assert_eq!(pad.buttons, B | RIGHT | VIEW | RIGHT_STICK);
+        assert_eq!(pad.buttons, B | RIGHT | VIEW | TOUCHPAD | RIGHT_STICK);
         assert_eq!(
             (pad.right_x, pad.right_y, pad.right_trigger),
             (1.0, 1.0, 1.0)

@@ -70,6 +70,9 @@ const LEFT_SHOULDER: u32 = 0x400;
 const RIGHT_SHOULDER: u32 = 0x800;
 const LEFT_STICK: u32 = 0x1000;
 const RIGHT_STICK: u32 = 0x2000;
+/// Not the title's: a PlayStation pad's touchpad click, which opens and
+/// closes the F10 menu on its own and is taken off before the title reads.
+const TOUCHPAD: u32 = 0x8000_0000;
 
 /// Devices: host pad slots, the keyboard's stand-in pad, the keyboard.
 const PADS: usize = 4;
@@ -194,6 +197,19 @@ struct KeyState {
 }
 
 const _: () = assert!(size_of::<KeyState>() == 12 && size_of::<PadState>() == 28);
+
+/// Local (08/12): `LARP_TITLE_KEYBOARD=0`: the title's keyboard device gets
+/// no keys while mouse and keyboard is on.
+fn title_keyboard_hidden() -> bool {
+    static HIDDEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HIDDEN.get_or_init(|| {
+        let hidden = std::env::var("LARP_TITLE_KEYBOARD").is_ok_and(|v| matches!(v.trim(), "0" | "off"));
+        if hidden {
+            tracing::info!("input: the title's own keyboard sees no key; the keys press the pad only (LARP_TITLE_KEYBOARD=0)");
+        }
+        hidden
+    })
+}
 
 /// The host's input.
 trait Source: Send {
@@ -329,6 +345,9 @@ fn menu_input(pads: [Option<PadState>; PADS], keys: Vec<KeyState>) -> ([Option<P
         if (pad.buttons & CHORD_VIEW_MENU) == CHORD_VIEW_MENU
             || (pad.buttons & CHORD_BUMPERS_VIEW) == CHORD_BUMPERS_VIEW
         {
+            held |= menu::TOGGLE;
+        }
+        if pad.buttons & TOUCHPAD != 0 {
             held |= menu::TOGGLE;
         }
         held |= BUTTONS.iter().filter(|(bit, _)| pad.buttons & bit != 0).fold(0, |all, (_, action)| all | action);
@@ -678,7 +697,11 @@ impl Hub {
         };
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
-        let (pads, keys) = held_at_menu(menu_input(pads, perf_key(keys)));
+        let (mut pads, keys) = held_at_menu(menu_input(pads, perf_key(keys)));
+        // The touchpad is the F10 menu's alone: the title never sees it.
+        for pad in pads.iter_mut().flatten() {
+            pad.buttons &= !TOUCHPAD;
+        }
         let events = self.state().poll(&self.devices, pads, keys);
         stats::polled();
         self.deliver(events);
@@ -751,6 +774,11 @@ impl State {
         }
         let fallback = (!any_pad).then_some(Value::Pad(typed));
         self.update(devices, FALLBACK, fallback, now, &mut events);
+        // Local (08/12): `LARP_TITLE_KEYBOARD=0` with mouse and keyboard on: the
+        // title's own keyboard sees no key (its built-in keys pressed things
+        // the player's `bindings.ini` did not ask for); the keys reach it
+        // through the pad only.
+        let keys = if mnk::enabled() && title_keyboard_hidden() { Vec::new() } else { keys };
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events
     }

@@ -1031,6 +1031,7 @@ pub(crate) extern "system" fn create_heap(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
+    let _spike = crate::spikes::timed(crate::spikes::Cat::Resource);
     // SAFETY: the title passes a description (null is tolerated).
     let Some(&desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -1962,6 +1963,22 @@ impl HostTexture {
         }
     }
 
+    /// The layout of flattened subresource `subresource` after the lists
+    /// submitted so far, or `None` if out of range for `self.shape`.
+    pub(crate) fn layout_of(&self, subresource: u32) -> Option<u32> {
+        let [mips, slices, planes] = self.shape;
+        let total = mips.checked_mul(slices)?.checked_mul(planes)?;
+        if subresource >= total {
+            return None;
+        }
+        let layouts = self.layouts.lock().unwrap_or_else(|e| e.into_inner());
+        if layouts.each.is_empty() {
+            Some(layouts.all)
+        } else {
+            layouts.each.get(subresource as usize).copied()
+        }
+    }
+
     /// Its mips, array slices and planes.
     pub(crate) fn shape(&self) -> [u32; 3] {
         self.shape
@@ -2574,6 +2591,7 @@ pub(crate) extern "system" fn create_committed(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
+    let _spike = crate::spikes::timed(crate::spikes::Cat::Resource);
     committed(heap, heap_flags, desc, crate::barriers::state_layout(state), clear, &[], iid, out)
 }
 
@@ -2682,6 +2700,7 @@ pub(crate) extern "system" fn create_at_address(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
+    let _spike = crate::spikes::timed(crate::spikes::Cat::Resource);
     // SAFETY: the title passes a description (null is tolerated).
     let Some(&desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -3192,6 +3211,7 @@ pub(crate) extern "system" fn create_placed(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
+    let _spike = crate::spikes::timed(crate::spikes::Cat::Resource);
     // SAFETY: the title passes a description (null is tolerated).
     let Some(&desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;

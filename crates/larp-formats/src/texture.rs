@@ -713,6 +713,14 @@ impl Layout {
         for z in 0..depth {
             let (s, inner) = self.split(first + z);
             let base = u64::from(s) * self.slice_size + m.offset;
+            // A small linear surface with no padding on either side is one
+            // run: copied whole instead of one memcpy per row (larpcity #4169;
+            // large ones stay row-wise, bulk copies were slower at 1080p).
+            const MAX_BATCH: usize = 64 * 1024;
+            if linear && m.pitch == m.width && row_pitch == bytes && slice_len <= MAX_BATCH {
+                copy_run::<DETILE>(src, dst, base as usize, z as usize * depth_pitch, slice_len);
+                continue;
+            }
             for y in 0..m.height {
                 let linear_row = z as usize * depth_pitch + y as usize * row_pitch;
                 if linear {

@@ -14,6 +14,13 @@ pub(crate) fn env_bool(cell: &OnceLock<bool>, var: &str, label: &str) -> bool {
     })
 }
 
+/// Whether to install the title's native fence wait detour on supported builds
+/// (larpcity #4477; `LARP_OPT_FENCE_WAIT=0` turns it off).
+pub fn opt_fence_wait() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "LARP_OPT_FENCE_WAIT", "title fence wait")
+}
+
 #[inline]
 pub(crate) fn fast_heap_tables() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

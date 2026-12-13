@@ -186,6 +186,28 @@ pub unsafe fn hook_entry(entry: usize, prologue: &[u8], before: Before) -> Resul
     unsafe { write_code(entry, &jump) }
 }
 
+/// For a function entry another hook already turned into `jmp rel32` (a
+/// mod loaded before us, such as MenuMH): points that jump at a thunk that
+/// runs `before`, then jumps where the other hook went, so both run, ours
+/// first. Refuses (and changes nothing) unless the first byte is `E9`.
+///
+/// # Safety
+/// `entry` is mapped title code that no thread runs yet.
+pub unsafe fn hook_jumped_entry(entry: usize, before: Before) -> Result<()> {
+    // SAFETY: the caller's mapped code.
+    let found = unsafe { std::slice::from_raw_parts(entry as *const u8, 5) };
+    if found[0] != 0xE9 {
+        bail!("bytes at {entry:#x} are {found:02x?}, not a jump another hook placed");
+    }
+    let rel = i32::from_le_bytes([found[1], found[2], found[3], found[4]]);
+    let other = (entry as i64 + 5 + i64::from(rel)) as usize;
+    let thunk = place(entry, &before_thunk(before as usize, &[], other))?;
+    let mut jump = vec![0xE9];
+    jump.extend(rel32(entry + 5, thunk)?);
+    // SAFETY: the caller's promise.
+    unsafe { write_code(entry, &jump) }
+}
+
 /// Writes `new` over the code at `at` if the bytes there are `expected`
 /// (refuses, changing nothing, otherwise; the error names what is there).
 ///
@@ -228,6 +250,17 @@ mod tests {
 
     static SEEN: Mutex<Vec<Regs>> = Mutex::new(Vec::new());
     static ENTRY_SEEN: Mutex<Vec<Regs>> = Mutex::new(Vec::new());
+    static CHAIN_SEEN: Mutex<Vec<(char, u64)>> = Mutex::new(Vec::new());
+
+    unsafe extern "C" fn first_hook(regs: *mut Regs) {
+        // SAFETY: the thunk's saved registers.
+        CHAIN_SEEN.lock().unwrap().push(('m', unsafe { (*regs).rcx }));
+    }
+
+    unsafe extern "C" fn second_hook(regs: *mut Regs) {
+        // SAFETY: the thunk's saved registers.
+        CHAIN_SEEN.lock().unwrap().push(('c', unsafe { (*regs).rcx }));
+    }
     static RETURNED: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
     static STUB: AtomicUsize = AtomicUsize::new(0);
 
@@ -340,5 +373,27 @@ mod tests {
         let back = RETURNED.lock().unwrap().clone();
         assert_eq!(back.iter().map(|b| b.0).collect::<Vec<_>>(), [42, 15]);
         assert_eq!(back[0].1, seen[0].ret);
+    }
+
+    #[test]
+    fn a_hook_placed_behind_another_runs_both_then_the_function() {
+        let prologue = [0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
+        let mut code = prologue.to_vec();
+        code.extend([0x48, 0x8D, 0x04, 0x11, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0x5F, 0x5E, 0xC3]);
+        let entry = code_page(first_hook as *const () as usize, &code);
+        // Not a jump yet: refused.
+        // SAFETY: our page, not running.
+        assert!(unsafe { hook_jumped_entry(entry, second_hook) }.is_err());
+        // The other hook (a mod's), then ours behind its jump.
+        // SAFETY: our page, not running.
+        unsafe { hook_entry(entry, &prologue, first_hook) }.unwrap();
+        // SAFETY: our page, not running.
+        unsafe { hook_jumped_entry(entry, second_hook) }.unwrap();
+        // SAFETY: our executable page with that two-argument Win64 routine.
+        let f: extern "C" fn(u64, u64) -> u64 = unsafe { std::mem::transmute(entry) };
+        CHAIN_SEEN.lock().unwrap().clear();
+        assert_eq!(f(40, 2), 42);
+        assert_eq!(f(7, 8), 15);
+        assert_eq!(*CHAIN_SEEN.lock().unwrap(), [('c', 40), ('m', 40), ('c', 7), ('m', 7)]);
     }
 }

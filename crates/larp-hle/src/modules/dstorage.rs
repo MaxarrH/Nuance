@@ -134,6 +134,7 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     if path.is_null() {
         return E_INVALIDARG;
     }
+    let overlapped = overlapped_reads();
     // Goes through `files`, so paths on our virtual drives work too.
     let handle = super::files::CreateFileW(
         path,
@@ -141,7 +142,7 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
         FILE_SHARE_READ,
         std::ptr::null(),
         OPEN_EXISTING,
-        0,
+        if overlapped { FILE_FLAG_OVERLAPPED } else { 0 },
         std::ptr::null_mut(),
     );
     // SAFETY: the title passes a NUL-terminated path.
@@ -158,8 +159,85 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     // SAFETY: a handle we just opened and nobody else owns.
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
     let id = store::FileId::of(&name, &file);
-    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File { file, id });
+    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File { file, id, overlapped });
     put(out, file)
+}
+
+/// `FILE_FLAG_OVERLAPPED`.
+const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+
+/// Whether the title's files are opened for overlapped reads
+/// (`LARP_DSTORAGE_OVERLAPPED`, on unless `0`/`off`/`false`/`no`). A handle
+/// opened for synchronous I/O has its reads serialized by the system on its
+/// file object, so every worker reading one file (the title streams from
+/// a few large archives) waited for the one ahead: on an i7-14700K going
+/// from 12 to 20 workers left the throughput where it was and each
+/// request ran half again as long, while requests stood 100-300 ms in the
+/// queue. An overlapped handle takes positioned reads at once
+/// ([`read_at`]).
+fn overlapped_reads() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !matches!(
+            std::env::var("LARP_DSTORAGE_OVERLAPPED").ok().as_deref().map(str::trim),
+            Some("0" | "off" | "false" | "no")
+        );
+        tracing::info!(on, "dstorage: the title's files are read with overlapped reads, in parallel (LARP_DSTORAGE_OVERLAPPED)");
+        on
+    })
+}
+
+/// Reads into `out` at `offset` from a handle opened with
+/// [`FILE_FLAG_OVERLAPPED`], waiting on this thread's own event: returns
+/// the bytes read (0 at the end of the file).
+fn read_at(file: &std::fs::File, out: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{ERROR_HANDLE_EOF, ERROR_IO_PENDING, GetLastError};
+    use windows_sys::Win32::Storage::FileSystem::ReadFile;
+    use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
+    use windows_sys::Win32::System::Threading::CreateEventW;
+
+    thread_local! {
+        /// A manual-reset event of this thread's for its overlapped reads
+        /// (0: none could be made). Kept for the thread's life.
+        static EVENT: isize = {
+            // SAFETY: plain event creation, no name, no security attributes.
+            unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) as isize }
+        };
+    }
+    let event = EVENT.with(|e| *e);
+    if event == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let handle = file.as_raw_handle();
+    let len = out.len().min(u32::MAX as usize) as u32;
+    // SAFETY: zero is a valid OVERLAPPED.
+    let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+    ov.Anonymous.Anonymous.Offset = offset as u32;
+    ov.Anonymous.Anonymous.OffsetHigh = (offset >> 32) as u32;
+    ov.hEvent = event as _;
+    let mut read = 0u32;
+    // SAFETY: `out` and `ov` outlive the read: it is waited for below
+    // before either goes, and the event is this thread's alone.
+    let ok = unsafe { ReadFile(handle as _, out.as_mut_ptr(), len, &mut read, &mut ov) };
+    if ok == 0 {
+        // SAFETY: plain call.
+        match unsafe { GetLastError() } {
+            ERROR_IO_PENDING => {}
+            ERROR_HANDLE_EOF => return Ok(0),
+            _ => return Err(std::io::Error::last_os_error()),
+        }
+        // SAFETY: the read above is pending on `ov`; wait for it.
+        if unsafe { GetOverlappedResult(handle as _, &ov, &mut read, 1) } == 0 {
+            // SAFETY: plain call.
+            return if unsafe { GetLastError() } == ERROR_HANDLE_EOF {
+                Ok(0)
+            } else {
+                Err(std::io::Error::last_os_error())
+            };
+        }
+    }
+    Ok(read as usize)
 }
 
 /// `(capacity, name, iid, out)`.
@@ -284,6 +362,8 @@ static FACTORY_VTABLE: Methods<16> = Methods([
 
 struct File {
     file: std::fs::File,
+    /// Opened with [`FILE_FLAG_OVERLAPPED`]: read with [`read_at`].
+    overlapped: bool,
     /// What the decoded-result store knows it by (`None`: its size and
     /// time could not be read; nothing of it is stored).
     id: Option<store::FileId>,
@@ -1186,15 +1266,20 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     }
     let _permit = file_read_limit().map(FileReadLimit::acquire);
     // SAFETY: a file object we created; the title keeps it open.
-    let file = &unsafe { &*request.source.cast::<Instance<File>>() }
-        .state
-        .file;
+    let state = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
+    let file = &state.file;
     let mut done = 0;
     loop {
         if done == out.len() {
             break Ok(());
         }
-        match file.seek_read(&mut out[done..], request.offset + done as u64) {
+        let at = request.offset + done as u64;
+        let read = if state.overlapped {
+            read_at(file, &mut out[done..], at)
+        } else {
+            file.seek_read(&mut out[done..], at)
+        };
+        match read {
             Ok(0) => break Err(END_OF_FILE),
             Ok(n) => done += n,
             Err(error) => break Err(from_win32(&error)),
@@ -1232,7 +1317,7 @@ fn into_destination(
     // Opens the guarded blocks. `fill` writes from user mode (a file read is
     // read beside first, see `execute`), so a block guarded again meanwhile
     // faults into the guard instead of failing the write.
-    larp_gpu::kernel_write_begins(request.destination as usize, len);
+    stats::hooked(|| larp_gpu::kernel_write_begins(request.destination as usize, len));
     // SAFETY: the title's destination holds `destination_size` bytes, at
     // least `len`, and nothing else writes it until completion.
     let out = unsafe { std::slice::from_raw_parts_mut(request.destination.cast::<u8>(), len) };
@@ -1241,7 +1326,7 @@ fn into_destination(
     // the file and decodes, and told before it a submission or a texture
     // drain that began meanwhile took the destination half written, with
     // nothing to tell it again. (After a failure too: part may be written.)
-    larp_gpu::kernel_wrote(request.destination as usize, len);
+    stats::hooked(|| larp_gpu::kernel_wrote(request.destination as usize, len));
     done.map(drop)
 }
 
@@ -1282,6 +1367,93 @@ mod queue_tests {
 
     /// The queue's table has spare slots past the 2020 ones, each its own
     /// logging stub, so a newer method never jumps past the table.
+    /// Manual measure (`LARP_BENCH_FILE=<a large file> cargo test --release
+    /// -p larp-hle --lib bench_one_handle -- --ignored --nocapture`): 20
+    /// threads read 4,000 blocks of 36 KiB at random places of one handle,
+    /// opened for synchronous reads then for overlapped ones (other places,
+    /// so the file cache does not favour the second).
+    #[test]
+    #[ignore = "a measure, given a large file"]
+    fn bench_one_handle_sync_against_overlapped() {
+        use std::os::windows::ffi::OsStrExt;
+        let Ok(path) = std::env::var("LARP_BENCH_FILE") else { return };
+        let wide: Vec<u16> = std::ffi::OsStr::new(&path).encode_wide().chain(Some(0)).collect();
+        let size = std::fs::metadata(&path).unwrap().len();
+        for (mode, flags, seed) in [("synchronous", 0u32, 1u64), ("overlapped", FILE_FLAG_OVERLAPPED, 7u64)] {
+            let handle = super::super::files::CreateFileW(wide.as_ptr(), 0x8000_0000, 1, std::ptr::null(), 3, flags, std::ptr::null_mut());
+            assert_ne!(handle as isize, -1);
+            // SAFETY: a handle just opened.
+            let file = unsafe { std::fs::File::from_raw_handle(handle) };
+            let start = std::time::Instant::now();
+            std::thread::scope(|scope| {
+                for t in 0..20u64 {
+                    let file = &file;
+                    scope.spawn(move || {
+                        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (t + 1).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                        let mut out = vec![0u8; 36 << 10];
+                        for _ in 0..200 {
+                            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+                            let at = (x % (size - (1 << 20))) & !4095;
+                            if flags == 0 {
+                                file.seek_read(&mut out, at).unwrap();
+                            } else {
+                                read_at(file, &mut out, at).unwrap();
+                            }
+                        }
+                    });
+                }
+            });
+            let s = start.elapsed().as_secs_f64();
+            eprintln!("{mode}: 4000 reads of 36 KiB in {:.0} ms, {:.0} reads/s, {:.0} MB/s", s * 1e3, 4000.0 / s, 4000.0 * 36.0 / 1024.0 / s);
+        }
+    }
+
+    /// Overlapped positioned reads of one handle from many threads at once
+    /// each get their own bytes, a read across the end gets what is there,
+    /// and one at the end gets 0 (the title's archives are read this way by
+    /// every worker together).
+    #[test]
+    fn overlapped_reads_of_one_handle_from_many_threads_get_their_own_bytes() {
+        use std::os::windows::ffi::OsStrExt;
+        let path = std::env::temp_dir().join(format!("larp-overlapped-{}.bin", std::process::id()));
+        let len = 4 << 20;
+        let data: Vec<u8> = (0..len).map(|i| (i * 7 + i / 4096) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let handle = super::super::files::CreateFileW(
+            wide.as_ptr(),
+            0x8000_0000,
+            1,
+            std::ptr::null(),
+            3,
+            FILE_FLAG_OVERLAPPED,
+            std::ptr::null_mut(),
+        );
+        assert_ne!(handle as isize, -1);
+        // SAFETY: a handle just opened and owned by nothing else.
+        let file = unsafe { std::fs::File::from_raw_handle(handle) };
+        std::thread::scope(|scope| {
+            for t in 0..8u64 {
+                let (file, data) = (&file, &data);
+                scope.spawn(move || {
+                    for k in 0..64u64 {
+                        let at = ((t * 64 + k) * 61_441) % (len as u64 - 70_000);
+                        let mut out = vec![0u8; 65_536];
+                        let n = read_at(file, &mut out, at).unwrap();
+                        assert_eq!(n, out.len());
+                        assert_eq!(&out[..], &data[at as usize..at as usize + n]);
+                    }
+                });
+            }
+        });
+        let mut tail = vec![0u8; 100];
+        assert_eq!(read_at(&file, &mut tail, len as u64 - 40).unwrap(), 40);
+        assert_eq!(&tail[..40], &data[len - 40..]);
+        assert_eq!(read_at(&file, &mut tail, len as u64).unwrap(), 0);
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn the_queue_table_has_room_after_its_last_method() {
         let table = &QUEUE_VTABLE.0;

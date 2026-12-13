@@ -117,27 +117,44 @@ thread_local! {
 }
 
 /// A call being timed ([`call`]).
-pub(crate) struct Timed(Option<(Call, Instant)>);
+pub(crate) struct Timed(Option<(Call, Instant, bool)>);
 
 /// The title made the call `what` on this thread: timed until what this
 /// returns is dropped.
 pub(crate) fn call(what: Call) -> Timed {
-    if !crate::cardzones::times() || INSIDE.replace(true) {
+    let times = crate::cardzones::times();
+    if !(times || crate::spikes::on()) || INSIDE.replace(true) {
         return Timed(None);
     }
-    match what {
-        Call::Present => PRESENT_AT.store(now(), Relaxed),
-        Call::Execute => happened(Then::Execute),
-        _ => {}
+    if times {
+        match what {
+            Call::Present => PRESENT_AT.store(now(), Relaxed),
+            Call::Execute => happened(Then::Execute),
+            _ => {}
+        }
     }
-    Timed(Some((what, Instant::now())))
+    Timed(Some((what, Instant::now(), times)))
 }
 
 impl Drop for Timed {
     fn drop(&mut self) {
-        let Some((what, since)) = self.0 else { return };
+        let Some((what, since, times)) = self.0 else { return };
         INSIDE.set(false);
         let us = since.elapsed().as_micros() as u64;
+        if crate::spikes::on() {
+            use crate::spikes::Cat;
+            let cat = match what {
+                Call::Execute => Cat::Execute,
+                Call::Signal => Cat::Signal,
+                Call::Wait => Cat::FenceWait,
+                Call::Present => Cat::Present,
+                Call::EventPoll | Call::EventWait => Cat::EventWait,
+            };
+            crate::spikes::add(cat, us);
+        }
+        if !times {
+            return;
+        }
         let sum = &IN[what as usize];
         sum[0].fetch_add(1, Relaxed);
         sum[1].fetch_add(us, Relaxed);
@@ -249,6 +266,12 @@ thread_local! {
 /// its image; 0: from below it), and `sleep` makes the call.
 pub fn title_sleep(at: usize, ms: u32, sleep: impl FnOnce()) {
     if !crate::cardzones::times() {
+        if crate::spikes::on() {
+            let began = Instant::now();
+            sleep();
+            crate::spikes::add(crate::spikes::Cat::TitleSleep, began.elapsed().as_micros() as u64);
+            return;
+        }
         return sleep();
     }
     let key = at + 1;

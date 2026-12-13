@@ -150,6 +150,8 @@ fn slot() -> Option<&'static Slot> {
 /// What [`doing`] returns: puts the slot back as it was when dropped.
 pub(crate) struct Noted {
     before: Option<(u32, u64, u64)>,
+    /// Local (`LARP_SPIKE_WHY`): what is waited for and since when.
+    timed: Option<(Doing, std::time::Instant)>,
     /// The profiler's zone of it (`larp_tracy`).
     #[allow(dead_code)]
     zone: larp_tracy::Zone,
@@ -179,6 +181,22 @@ fn zone(what: Doing) -> larp_tracy::Zone {
 
 impl Drop for Noted {
     fn drop(&mut self) {
+        if let Some((what, since)) = self.timed {
+            use crate::spikes::Cat;
+            let cat = match what {
+                Doing::GuardsLock | Doing::JournalLock => Some(Cat::WaitLock),
+                Doing::ReadingWait | Doing::ChangeWait => Some(Cat::WaitMapping),
+                Doing::Handler => Some(Cat::GuardFault),
+                Doing::CardWait => Some(Cat::WaitCard),
+                Doing::LineWait => Some(Cat::WaitLine),
+                Doing::WideWait => Some(Cat::WaitRefresh),
+                Doing::PipelineWait | Doing::PipelineMake => Some(Cat::WaitPipeline),
+                Doing::Nothing | Doing::Idle => None,
+            };
+            if let Some(cat) = cat {
+                crate::spikes::add(cat, since.elapsed().as_micros() as u64);
+            }
+        }
         if let (Some((what, arg, since)), Some(s)) = (self.before, slot()) {
             s.what.store(what, Relaxed);
             s.arg.store(arg, Relaxed);
@@ -192,8 +210,9 @@ impl Drop for Noted {
 /// line, the time from [`COARSE`].
 pub(crate) fn doing(what: Doing, arg: u64) -> Noted {
     let zone = zone(what);
+    let timed = crate::spikes::on().then(|| (what, std::time::Instant::now()));
     let Some(s) = slot() else {
-        return Noted { before: None, zone };
+        return Noted { before: None, timed, zone };
     };
     #[cfg(feature = "diagnostics")]
     s.counts[0].store(s.counts[0].load(Relaxed) + 1, Relaxed);
@@ -201,7 +220,7 @@ pub(crate) fn doing(what: Doing, arg: u64) -> Noted {
     s.arg.store(arg, Relaxed);
     s.since.store(coarse(), Relaxed);
     s.what.store(what as u32, Relaxed);
-    Noted { before: Some(before), zone }
+    Noted { before: Some(before), timed, zone }
 }
 
 /// Diagnostics: notes made ([`doing`]) and locks taken ([`took`]) since

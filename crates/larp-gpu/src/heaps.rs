@@ -183,8 +183,10 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
     };
     let mut heap: Option<ID3D12Heap> = None;
+    let making = std::time::Instant::now();
     // SAFETY: plain creation.
     let made = unsafe { device.CreateHeap(&desc, &mut heap) };
+    slow_heap_make(kind, making.elapsed());
     let Some(heap) = made.ok().and(heap) else {
         let mut pools = pools();
         let pool = &mut pools[kind as usize];
@@ -226,6 +228,87 @@ fn give(kind: usize, heap: usize, at: u64, len: u64) {
 /// A piece free again: joined with the free pieces beside it. A heap it
 /// leaves empty is released unless it is its kind's spare (module comment,
 /// "Heaps go back").
+/// A heap make this long or longer is said ([`slow_heap_make`]).
+const SLOW_HEAP_MAKE: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// Says a heap whose making took [`SLOW_HEAP_MAKE`] or more, at most one
+/// line a quarter second: the driver zeroes and maps a 128 MiB heap, on the
+/// thread that asked for a buffer (a storage worker the title waits on,
+/// for texture upload memory).
+fn slow_heap_make(kind: Kind, took: std::time::Duration) {
+    if took < SLOW_HEAP_MAKE {
+        return;
+    }
+    static LAST_MS: AtomicU64 = AtomicU64::new(0);
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let now_ms = EPOCH.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1;
+    let last = LAST_MS.load(Ordering::Relaxed);
+    if last != 0 && now_ms.saturating_sub(last) < 250 {
+        return;
+    }
+    if LAST_MS.compare_exchange(last, now_ms, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+        tracing::info!(
+            kind = kind as usize,
+            ms = format_args!("{:.1}", took.as_secs_f64() * 1e3),
+            mb = HEAP >> 20,
+            "heaps: making a heap of placed buffers took long"
+        );
+    }
+}
+
+/// Makes the spare upload heaps ([`spares`]) at the first upload buffer
+/// (the title's loading), once: each is taken whole and given back at once,
+/// so that they stay as the empty heaps kept. Without it the first burst of
+/// streaming in play made them, a 128 MiB make of 20-91 ms each on a
+/// storage worker the title waited on. Nothing with one spare.
+fn prewarm_upload(device: &ID3D12Device) {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| {
+        let n = spares(Kind::Upload as usize);
+        if n <= 1 {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let taken: Vec<(usize, u64)> =
+            (0..n).filter_map(|_| take(device, Kind::Upload, HEAP).map(|(_, number, at)| (number, at))).collect();
+        let made = taken.len();
+        for (number, at) in taken {
+            put_back(Kind::Upload as usize, number, at, HEAP);
+        }
+        tracing::info!(
+            heaps = made,
+            mb = made as u64 * (HEAP >> 20),
+            ms = format_args!("{:.1}", started.elapsed().as_secs_f64() * 1e3),
+            "heaps: spare upload heaps made ahead (LARP_UPLOAD_HEAP_SPARES)"
+        );
+    });
+}
+
+/// Empty heaps of a kind kept for the next buffers, others released: one,
+/// but for upload heaps `LARP_UPLOAD_HEAP_SPARES` (1-16; unset: 1). The
+/// texture uploads of a streaming burst take 32 MiB arenas from upload
+/// heaps; with one spare, the heaps a burst made were released as the card
+/// read them and made again at the next burst, each make (the driver
+/// zeroing 128 MiB) on a storage worker the title waited on.
+fn spares(kind: usize) -> usize {
+    if kind != Kind::Upload as usize {
+        return 1;
+    }
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        let n = parse_spares(std::env::var("LARP_UPLOAD_HEAP_SPARES").ok().as_deref());
+        if n != 1 {
+            tracing::info!(spares = n, "heaps: empty upload heaps kept for the next buffers (LARP_UPLOAD_HEAP_SPARES)");
+        }
+        n
+    })
+}
+
+/// `LARP_UPLOAD_HEAP_SPARES`'s value: 1 to 16, 1 if unset or not a number.
+fn parse_spares(raw: Option<&str>) -> usize {
+    raw.and_then(|s| s.trim().parse::<usize>().ok()).map_or(1, |n| n.clamp(1, 16))
+}
+
 fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
     let released = {
         let mut pools = pools();
@@ -244,7 +327,9 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
             len += n;
         }
         h.free.insert(at, len);
-        let other_empty = || pool.heaps.iter().enumerate().any(|(i, h)| i != heap && h.as_ref().is_some_and(Heap::empty));
+        let keep = spares(kind);
+        let other_empty =
+            || pool.heaps.iter().enumerate().filter(|&(i, h)| i != heap && h.as_ref().is_some_and(Heap::empty)).count() >= keep;
         if pool.heaps[heap].as_ref().is_some_and(Heap::empty) && other_empty() {
             pool.heaps[heap].take()
         } else {
@@ -338,6 +423,9 @@ pub(crate) fn buffer(
     let len = size.max(1).next_multiple_of(STEP);
     if len > MOST {
         return None;
+    }
+    if kind == Kind::Upload {
+        prewarm_upload(device);
     }
     let (heap, number, at) = take(device, kind, len)?;
     let desc = D3D12_RESOURCE_DESC {
@@ -458,4 +546,17 @@ pub(crate) fn counts() -> [u64; 5] {
         heaps,
         COUNT[3].load(Ordering::Relaxed),
     ]
+}
+
+#[cfg(test)]
+mod spare_tests {
+    /// Spares: 1 unless asked, clamped to 1-16.
+    #[test]
+    fn upload_heap_spares_default_to_one_and_are_clamped() {
+        assert_eq!(super::parse_spares(None), 1);
+        assert_eq!(super::parse_spares(Some("x")), 1);
+        assert_eq!(super::parse_spares(Some(" 4 ")), 4);
+        assert_eq!(super::parse_spares(Some("0")), 1);
+        assert_eq!(super::parse_spares(Some("99")), 16);
+    }
 }

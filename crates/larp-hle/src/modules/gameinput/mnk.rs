@@ -118,6 +118,8 @@ pub(crate) fn native_mouse_allowed() -> bool {
 }
 
 pub fn mouse_sensitivity() -> f32 {
+    // (The file's `MouseSens`, read again when it changes.)
+    let _ = bindings();
     f32::from_bits(MOUSE_SENS_BITS.load(Ordering::Relaxed))
 }
 
@@ -238,6 +240,19 @@ fn same_key(bound: u8, held: u8) -> bool {
         )
 }
 
+/// Whether `key` is the key a `bindings.ini` binding `bound` names. A key at one of the
+/// table's letter places is read by its place only ([`pad_key`]): on AZERTY the key printed Q
+/// sits at the US A place and is A, not also the Q a binding like `RB = Q` names (issue 741:
+/// moving left took cover too). Other keys (M, V, G, ...) by the layout's virtual key, and
+/// Shift, Ctrl and Alt either side ([`same_key`]).
+fn binding_held(bound: u8, key: &KeyState) -> bool {
+    if LETTER_POSITIONS.iter().any(|(scan, _)| *scan == key.scan_code) {
+        pad_key(key) == bound
+    } else {
+        same_key(bound, key.virtual_key)
+    }
+}
+
 const BUTTON_NAMES: &[(&str, u32)] = &[
     ("A", A),
     ("B", B),
@@ -296,6 +311,9 @@ DpadRight = Right
 struct Bindings {
     buttons: Vec<(u8, u32)>,
     axes: [Vec<u8>; 10],
+    /// `MouseSens = <x>`: the mouse's sensitivity, times `LARP_MOUSE_SENS`
+    /// (or the default); none: as it is.
+    mouse_sens: Option<f32>,
 }
 
 fn key(name: &str) -> Option<u8> {
@@ -330,6 +348,24 @@ fn key(name: &str) -> Option<u8> {
         "UP" => 38,
         "RIGHT" => 39,
         "DOWN" => 40,
+        "CAPSLOCK" | "CAPS" => 0x14,
+        "LSHIFT" => 0xA0,
+        "RSHIFT" => 0xA1,
+        "LCTRL" => 0xA2,
+        "RCTRL" => 0xA3,
+        "LALT" => 0xA4,
+        "RALT" => 0xA5,
+        "PAGEUP" => 0x21,
+        "PAGEDOWN" => 0x22,
+        "END" => 0x23,
+        "HOME" => 0x24,
+        "INSERT" => 0x2D,
+        "DELETE" => 0x2E,
+        "PLUS" => 0xBB,
+        "COMMA" => 0xBC,
+        "MINUS" => 0xBD,
+        "PERIOD" => 0xBE,
+        n if n.starts_with("NUMPAD") && n.len() == 7 && n.as_bytes()[6].is_ascii_digit() => 0x60 + (n.as_bytes()[6] - b'0'),
         _ => return None,
     })
 }
@@ -338,6 +374,7 @@ fn parse(file: &str) -> Result<Bindings, String> {
     let mut b = Bindings {
         buttons: Vec::new(),
         axes: Default::default(),
+        mouse_sens: None,
     };
     // A byte-order mark (Notepad, PowerShell 5's `Set-Content -Encoding utf8`) is no binding.
     let file = file.strip_prefix('\u{feff}').unwrap_or(file);
@@ -351,6 +388,11 @@ fn parse(file: &str) -> Result<Bindings, String> {
         let out = out.trim();
         // The old stick mode's setting; the native mouse has its own.
         if out.eq_ignore_ascii_case("Sensitivity") {
+            continue;
+        }
+        if out.eq_ignore_ascii_case("MouseSens") {
+            let v: f32 = input.trim().parse().map_err(|_| err())?;
+            b.mouse_sens = Some(v).filter(|v| v.is_finite() && *v > 0.0);
             continue;
         }
         let keys = input
@@ -373,10 +415,15 @@ fn parse(file: &str) -> Result<Bindings, String> {
     Ok(b)
 }
 
-static BINDINGS: LazyLock<Bindings> = LazyLock::new(|| {
+/// The bindings and the file they came from (none: the defaults).
+fn load_bindings() -> (Bindings, Option<std::path::PathBuf>) {
+    let mut file_used: Option<std::path::PathBuf> = None;
     let (from, text) = match std::env::var_os("LARP_MNK_BINDINGS") {
         Some(path) => match std::fs::read_to_string(&path) {
-            Ok(text) => (path.to_string_lossy().into_owned(), text),
+            Ok(text) => {
+                file_used = Some(std::path::PathBuf::from(&path));
+                (path.to_string_lossy().into_owned(), text)
+            }
             Err(e) => {
                 tracing::warn!(path = %path.to_string_lossy(), error = %e, "mouse and keyboard: bindings file not read, Darner's defaults used");
                 ("the defaults".to_owned(), DEFAULT_BINDINGS.to_owned())
@@ -391,10 +438,14 @@ static BINDINGS: LazyLock<Bindings> = LazyLock::new(|| {
                 let root = bin.parent().map(std::path::Path::to_path_buf);
                 root.into_iter().chain(Some(bin)).map(|dir| dir.join("bindings.ini")).find(|f| f.is_file())
             })
-            .and_then(|file| std::fs::read_to_string(&file).ok().map(|text| (file.display().to_string(), text)))
+            .and_then(|file| {
+                let text = std::fs::read_to_string(&file).ok()?;
+                file_used = Some(file.clone());
+                Some((file.display().to_string(), text))
+            })
             .unwrap_or_else(|| ("the defaults".to_owned(), DEFAULT_BINDINGS.to_owned())),
     };
-    match parse(&text) {
+    let b = match parse(&text) {
         Ok(b) => {
             tracing::info!(
                 from,
@@ -413,17 +464,73 @@ static BINDINGS: LazyLock<Bindings> = LazyLock::new(|| {
             parse(DEFAULT_BINDINGS).unwrap_or(Bindings {
                 buttons: Vec::new(),
                 axes: Default::default(),
+                mouse_sens: None,
             })
         }
-    }
+    };
+    (b, file_used)
+}
+
+/// The bindings in use, read again when their file changes (the keys window,
+/// `Touches larp.cmd`, writes it while the title runs).
+struct Live {
+    bindings: std::sync::Arc<Bindings>,
+    file: Option<std::path::PathBuf>,
+    stamp: Option<std::time::SystemTime>,
+    looked: Instant,
+}
+
+static LIVE: LazyLock<Mutex<Live>> = LazyLock::new(|| {
+    let (b, file) = load_bindings();
+    apply_mouse_sens(&b);
+    let stamp = file.as_ref().and_then(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok());
+    Mutex::new(Live { bindings: std::sync::Arc::new(b), file, stamp, looked: Instant::now() })
 });
+
+/// The file's `MouseSens` into the sensitivity the camera uses.
+fn apply_mouse_sens(b: &Bindings) {
+    if let Some(m) = b.mouse_sens {
+        let base = var_f32("LARP_MOUSE_SENS").unwrap_or(DEFAULT_MOUSE_SENS);
+        let next = (base * m).clamp(MIN_MOUSE_SENS, MAX_MOUSE_SENS);
+        MOUSE_SENS_BITS.store(next.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// The bindings in use; at most once a second, a look at their file's time
+/// and, changed, a new reading (a wrong file keeps the bindings as they were).
+fn bindings() -> std::sync::Arc<Bindings> {
+    let mut live = lock(&LIVE);
+    if live.looked.elapsed() >= std::time::Duration::from_secs(1) {
+        live.looked = Instant::now();
+        if let Some(file) = live.file.clone() {
+            let stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+            if stamp.is_some() && stamp != live.stamp {
+                live.stamp = stamp;
+                match std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|t| parse(&t)) {
+                    Ok(b) => {
+                        apply_mouse_sens(&b);
+                        tracing::info!(
+                            file = %file.display(),
+                            buttons = b.buttons.len(),
+                            mouse_sens = ?b.mouse_sens,
+                            "mouse and keyboard: key bindings read again (changed while playing)"
+                        );
+                        live.bindings = std::sync::Arc::new(b);
+                    }
+                    Err(e) => tracing::warn!(file = %file.display(), error = e, "mouse and keyboard: the changed bindings file is wrong; kept as they were"),
+                }
+            }
+        }
+    }
+    live.bindings.clone()
+}
 
 /// The keys bound to each gamepad control, first choice first, for the keyboard
 /// prompts (`larp_game::prompts::use_bound_keys`); `None` while mouse and keyboard
 /// is off. The right stick is the mouse, so a look way without a key has none.
 /// Ported from Darner (`mnk::prompt_keys`).
 pub fn prompt_keys() -> Option<Vec<(PadControl, Vec<u8>)>> {
-    enabled().then(|| bound_controls(&BINDINGS))
+    enabled().then(|| bound_controls(&bindings()))
 }
 
 /// [`prompt_keys`] for one set of bindings.
@@ -494,7 +601,7 @@ pub fn printed_letters() -> [u8; 26] {
 fn bound_only_pad(keys: &[KeyState], b: &Bindings, driving: bool) -> PadState {
     let held = |vk: u8| {
         keys.iter()
-            .any(|k| pad_key(k) == vk || same_key(vk, k.virtual_key))
+            .any(|k| binding_held(vk, k))
     };
     let axis = |i: usize| -> f32 {
         if b.axes[i].iter().any(|&vk| held(vk)) {
@@ -528,7 +635,8 @@ fn bound_only_pad(keys: &[KeyState], b: &Bindings, driving: bool) -> PadState {
 /// driving only that. Driving: W and S are the triggers, Shift and Ctrl
 /// pitch (the table's stick clicks on them are off).
 fn stand_in_pad(keys: &[KeyState], seat: VehicleSeat) -> PadState {
-    let b = &*BINDINGS;
+    let held_bindings = bindings();
+    let b = &*held_bindings;
     let driving = seat == VehicleSeat::Driver;
     if *BINDINGS_ONLY {
         return bound_only_pad(keys, b, driving);
@@ -551,7 +659,7 @@ fn stand_in_pad(keys: &[KeyState], seat: VehicleSeat) -> PadState {
     let buttons = b.buttons.iter().fold(buttons, |all, &(vk, bit)| {
         if keys
             .iter()
-            .any(|k| pad_key(k) == vk || same_key(vk, k.virtual_key))
+            .any(|k| binding_held(vk, k))
         {
             all | bit
         } else {
@@ -911,6 +1019,35 @@ mod tests {
         // Space is A in the table and X in the file: X alone.
         let pad = stand_in_pad(&held(&[0x20]), VehicleSeat::None);
         assert_eq!(pad.buttons, X);
+    }
+
+    #[test]
+    fn the_keys_window_names_and_mouse_sens_are_read() {
+        let b = parse("MouseSens = 1.5
+LS = CapsLock, G
+DpadDown = Down, Alt
+RB = Numpad8, Period
+").expect("parsed");
+        assert_eq!(b.mouse_sens, Some(1.5));
+        assert!(b.buttons.contains(&(0x14, LEFT_STICK)));
+        assert!(b.buttons.contains(&(b'G', LEFT_STICK)));
+        assert!(b.buttons.contains(&(0x12, DOWN)));
+        assert!(b.buttons.contains(&(0x68, RIGHT_SHOULDER)));
+        assert!(b.buttons.contains(&(0xBE, RIGHT_SHOULDER)));
+        assert!(parse("MouseSens = abc
+").is_err());
+    }
+
+    #[test]
+    fn azerty_keys_match_bindings_by_place_only() {
+        let key = |scan_code, vk: u8| KeyState { scan_code, virtual_key: vk, ..Default::default() };
+        // AZERTY: printed Q at the US A place, printed A at the US Q place.
+        assert!(binding_held(b'A', &key(0x1E, b'Q')));
+        assert!(!binding_held(b'Q', &key(0x1E, b'Q')));
+        assert!(binding_held(b'Q', &key(0x10, b'A')));
+        // A letter outside the places goes by what the layout prints; Shift either side.
+        assert!(binding_held(b'M', &key(0x27, b'M')));
+        assert!(binding_held(0x10, &key(0x2A, 0xA0)));
     }
 
     #[test]

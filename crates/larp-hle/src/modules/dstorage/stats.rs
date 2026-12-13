@@ -37,32 +37,257 @@ pub(super) enum Served {
     Failed,
 }
 
+#[cfg(any(feature = "diagnostics", test))]
+mod samples {
+    /// Maximum retained queue/status observations per report interval.
+    pub(super) const MAX_WAIT_SAMPLES: usize = 32 * 1024;
+
+    pub(super) struct Samples {
+        values: Vec<u32>,
+        spare: Vec<u32>,
+        seen: u64,
+        worst: u32,
+        random: u64,
+    }
+
+    impl Samples {
+        pub(super) const fn new(seed: u64) -> Self {
+            Self {
+                values: Vec::new(),
+                spare: Vec::new(),
+                seen: 0,
+                worst: 0,
+                random: seed,
+            }
+        }
+
+        pub(super) fn push(&mut self, us: u128) {
+            let value = us.min(u128::from(u32::MAX)) as u32;
+            self.seen = self.seen.saturating_add(1);
+            self.worst = self.worst.max(value);
+            if self.values.len() < MAX_WAIT_SAMPLES {
+                self.values.push(value);
+                return;
+            }
+
+            // Algorithm R: every observation has the same chance of being
+            // retained in the bounded sample for this report interval.
+            self.random ^= self.random >> 12;
+            self.random ^= self.random << 25;
+            self.random ^= self.random >> 27;
+            let slot = self.random.wrapping_mul(0x2545_f491_4f6c_dd1d) % self.seen;
+            if slot < MAX_WAIT_SAMPLES as u64 {
+                self.values[slot as usize] = value;
+            }
+        }
+
+        pub(super) fn take(&mut self) -> (Vec<u32>, u64, u32) {
+            // Keep two reusable buffers so sorting/reporting happens outside
+            // the producer lock without allocating a fresh vector each interval.
+            std::mem::swap(&mut self.values, &mut self.spare);
+            let values = std::mem::take(&mut self.spare);
+            let seen = std::mem::take(&mut self.seen);
+            let worst = std::mem::take(&mut self.worst);
+            (values, seen, worst)
+        }
+
+        pub(super) fn recycle(&mut self, mut values: Vec<u32>) {
+            values.clear();
+            if values.capacity() > self.spare.capacity() {
+                self.spare = values;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{MAX_WAIT_SAMPLES, Samples};
+
+        #[test]
+        fn wait_samples_use_a_bounded_reservoir_and_report_total_count() {
+            const OBSERVATIONS: u64 = 1_000_000;
+            let mut samples = Samples::new(0x1234_5678_9abc_def0);
+            for value in 0..OBSERVATIONS {
+                samples.push(u128::from(value));
+            }
+
+            assert_eq!(samples.values.len(), MAX_WAIT_SAMPLES);
+            assert!(samples.values.capacity() <= MAX_WAIT_SAMPLES);
+            assert_eq!(samples.seen, OBSERVATIONS);
+
+            let mut unbounded = Vec::new();
+            for value in 0..OBSERVATIONS {
+                unbounded.push(value as u32);
+            }
+            assert!(unbounded.capacity() >= OBSERVATIONS as usize);
+            assert!(unbounded.capacity() >= samples.values.capacity() * 16);
+
+            let (values, seen, worst) = samples.take();
+            assert_eq!(values.len(), MAX_WAIT_SAMPLES);
+            assert_eq!(seen, OBSERVATIONS);
+            assert_eq!(worst, (OBSERVATIONS - 1) as u32);
+
+            // The producer gets an independent reusable buffer while the
+            // report sorts its snapshot outside the mutex.
+            samples.push(OBSERVATIONS.into());
+            samples.recycle(values);
+            let (next, next_seen, next_worst) = samples.take();
+            assert_eq!(next.len(), 1);
+            assert_eq!(next_seen, 1);
+            assert_eq!(next_worst, OBSERVATIONS as u32);
+            assert!(samples.values.capacity() >= MAX_WAIT_SAMPLES);
+            samples.recycle(next);
+            assert!(samples.spare.capacity() <= MAX_WAIT_SAMPLES);
+        }
+    }
+}
 #[cfg(feature = "diagnostics")]
 pub(super) use on::*;
 
 #[cfg(not(feature = "diagnostics"))]
 pub(super) use off::*;
 
+/// Release builds: no counts, only the slow ones. A request that took at
+/// least [`SLOW_US`] (in the queue, or run by its worker including its mip
+/// landing) and a status entry written that long after the title's Submit
+/// are each said on a line with its time, so a frame hitch can be matched
+/// with storage (at most one line of each kind every quarter second).
 #[cfg(not(feature = "diagnostics"))]
 mod off {
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::time::Instant;
+
+    use super::super::{BCPACK, MEMORY_SOURCE, ZLIB};
     use super::{Phase, Served};
 
-    /// When a request or status entry was submitted (nothing kept).
+    /// When a request or status entry was submitted.
     #[derive(Clone, Copy)]
-    pub(crate) struct Stamp;
+    pub(crate) struct Stamp(Instant);
 
     impl Stamp {
         pub(crate) fn now() -> Stamp {
-            Stamp
+            Stamp(Instant::now())
         }
     }
 
-    pub(crate) fn timed<T>(_: Phase, f: impl FnOnce() -> T) -> T {
-        f()
+    /// At least this long (µs) is slow enough to be said.
+    pub(crate) const SLOW_US: u128 = 100_000;
+
+    thread_local! {
+        /// The running request's start on this worker and its wait in the
+        /// queue before it (µs).
+        static RUN: Cell<Option<(Instant, u128)>> = const { Cell::new(None) };
+        /// The running request's time (µs) in each [`Phase`] (inclusive:
+        /// a write holds the decode it runs), and in the GPU side's hooks
+        /// around a write into title memory ([`hooked`]).
+        static SPENT: Cell<[u64; 6]> = const { Cell::new([0; 6]) };
     }
-    pub(crate) fn started(_: Stamp) {}
-    pub(crate) fn finished(_: &super::super::Request, _: Served) {}
-    pub(crate) fn status_written(_: Stamp) {}
+
+    /// Index of the hooks' time in [`SPENT`].
+    const HOOKS: usize = 5;
+
+    fn charge(slot: usize, since: Instant) {
+        let mut spent = SPENT.get();
+        spent[slot] += since.elapsed().as_micros() as u64;
+        SPENT.set(spent);
+    }
+
+    /// Runs `f`, one of the GPU side's hooks around a write into title
+    /// memory, charging its time to the running request.
+    pub(crate) fn hooked<T>(f: impl FnOnce() -> T) -> T {
+        let start = Instant::now();
+        let r = f();
+        charge(HOOKS, start);
+        r
+    }
+
+    /// At most one line of a kind each [`PACE_US`]: a burst at a loading
+    /// screen no longer uses up the lines before play.
+    pub(crate) const PACE_US: u64 = 250_000;
+
+    /// Whether a line of the kind `last` paces is said at `now_us` (µs since
+    /// the process's first stamp): at most one each [`PACE_US`].
+    pub(crate) fn paced(last: &AtomicU64, now_us: u64) -> bool {
+        let before = last.load(Relaxed);
+        (before == 0 || now_us.saturating_sub(before) >= PACE_US)
+            && last.compare_exchange(before, now_us.max(1), Relaxed, Relaxed).is_ok()
+    }
+
+    /// Microseconds since this module's first use.
+    fn now_us() -> u64 {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_micros() as u64 + 1
+    }
+
+    pub(crate) fn timed<T>(phase: Phase, f: impl FnOnce() -> T) -> T {
+        let start = Instant::now();
+        let r = f();
+        charge(phase as usize, start);
+        r
+    }
+
+    pub(crate) fn started(queued: Stamp) {
+        SPENT.set([0; 6]);
+        RUN.set(Some((Instant::now(), queued.0.elapsed().as_micros())));
+    }
+
+    pub(crate) fn finished(request: &super::super::Request, served: Served) {
+        let Some((start, queued_us)) = RUN.take() else { return };
+        let run_us = start.elapsed().as_micros();
+        let spent = SPENT.take();
+        let ms = |us: u64| format!("{:.1}", us as f64 / 1e3);
+        if run_us < SLOW_US && queued_us < SLOW_US {
+            return;
+        }
+        static N: AtomicU64 = AtomicU64::new(0);
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let nth = N.fetch_add(1, Relaxed) + 1;
+        if !paced(&LAST, now_us()) {
+            return;
+        }
+        let options = request.options;
+        tracing::info!(
+            run_ms = format_args!("{:.1}", run_us as f64 / 1e3),
+            queued_ms = format_args!("{:.1}", queued_us as f64 / 1e3),
+            destination_kb = request.destination_size / 1024,
+            source_kb = request.source_size / 1024,
+            zlib = options & ZLIB != 0,
+            bcpack = (options & BCPACK) >> 1,
+            memory_source = options & MEMORY_SOURCE != 0,
+            served = match served {
+                Served::Plain => "plain",
+                Served::Decoded => "decoded",
+                Served::Stored => "stored",
+                Served::Failed => "failed",
+            },
+            read_ms = ms(spent[Phase::Read as usize]),
+            inflate_ms = ms(spent[Phase::Inflate as usize]),
+            unpack_ms = ms(spent[Phase::Unpack as usize]),
+            write_ms = ms(spent[Phase::Write as usize]),
+            store_ms = ms(spent[Phase::Store as usize]),
+            gpu_hooks_ms = ms(spent[HOOKS]),
+            nth,
+            "dstorage: a slow request (phase times are inclusive: a write holds its decode and the hooks)"
+        );
+    }
+
+    pub(crate) fn status_written(submitted: Stamp) {
+        let us = submitted.0.elapsed().as_micros();
+        if us < SLOW_US {
+            return;
+        }
+        static N: AtomicU64 = AtomicU64::new(0);
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let nth = N.fetch_add(1, Relaxed) + 1;
+        if paced(&LAST, now_us()) {
+            tracing::info!(
+                ms = format_args!("{:.1}", us as f64 / 1e3),
+                nth,
+                "dstorage: a status entry the title polls was written long after its Submit"
+            );
+        }
+    }
     pub(crate) fn depth(_: usize) {}
     pub(crate) fn refused() {}
 }
@@ -75,6 +300,7 @@ mod on {
     use std::time::Instant;
 
     use super::super::{BCPACK, MEMORY_SOURCE, Request, ZLIB, store};
+    use super::samples::Samples;
     use super::{Phase, Served};
 
     /// When a request or status entry was submitted.
@@ -108,10 +334,9 @@ mod on {
         [const { [const { AtomicU64::new(0) }; PHASES] }; SERVED];
     static REFUSED: AtomicU64 = AtomicU64::new(0);
     static DEPTH: AtomicU64 = AtomicU64::new(0);
-    /// Microseconds: each request's wait in the queue, each status entry's
-    /// from its Submit.
-    static QUEUE_US: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-    static STATUS_US: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+    static QUEUE_US: Mutex<Samples> = Mutex::new(Samples::new(0x9e37_79b9_7f4a_7c15));
+    static STATUS_US: Mutex<Samples> = Mutex::new(Samples::new(0xd1b5_4a32_d192_ed03));
     static SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 
     thread_local! {
@@ -146,13 +371,14 @@ mod on {
     /// A worker takes a request submitted at `queued`.
     pub(crate) fn started(queued: Stamp) {
         push(&QUEUE_US, queued.0.elapsed().as_micros());
-        SINCE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Instant::now);
+        SINCE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(Instant::now);
     }
 
-    fn push(list: &Mutex<Vec<u32>>, us: u128) {
-        list.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(us.min(u128::from(u32::MAX)) as u32);
+    fn push(list: &Mutex<Samples>, us: u128) {
+        list.lock().unwrap_or_else(|e| e.into_inner()).push(us);
     }
 
     /// A worker has run `request`.
@@ -170,7 +396,8 @@ mod on {
         let bytes = u64::from(request.destination_size);
         REQUESTS[kind].fetch_add(1, Relaxed);
         BYTES[kind].fetch_add(bytes, Relaxed);
-        let size = (bytes.saturating_sub(1).max(1).ilog2().saturating_sub(10) as usize / 2).min(SIZES - 1);
+        let size =
+            (bytes.saturating_sub(1).max(1).ilog2().saturating_sub(10) as usize / 2).min(SIZES - 1);
         BY_SIZE[size].fetch_add(1, Relaxed);
         SOURCES[usize::from(options & MEMORY_SOURCE != 0)].fetch_add(1, Relaxed);
         let served = match served {
@@ -187,6 +414,10 @@ mod on {
         for (sum, ns) in PHASE_NS[served].iter().zip(spent) {
             sum.fetch_add(ns, Relaxed);
         }
+    }
+
+    pub(crate) fn hooked<T>(f: impl FnOnce() -> T) -> T {
+        f()
     }
 
     pub(crate) fn status_written(submitted: Stamp) {
@@ -211,21 +442,26 @@ mod on {
         bytes as f64 / 1e6
     }
 
-    /// Median, 99th percentile and worst, in ms, and how many.
-    fn spread(list: &Mutex<Vec<u32>>) -> String {
-        let mut us = std::mem::take(&mut *list.lock().unwrap_or_else(|e| e.into_inner()));
+    /// Median, 99th percentile and worst, in ms. Large intervals use a
+    /// uniform reservoir, with the retained and total observation counts shown.
+    fn spread(list: &Mutex<Samples>) -> String {
+        let (mut us, seen, worst) = list.lock().unwrap_or_else(|e| e.into_inner()).take();
         if us.is_empty() {
+            list.lock().unwrap_or_else(|e| e.into_inner()).recycle(us);
             return "none".into();
         }
         us.sort_unstable();
         let at = |q: f64| f64::from(us[((us.len() - 1) as f64 * q) as usize]) / 1e3;
-        format!(
-            "median {:.2} ms, 99% {:.1}, worst {:.1} ({})",
+        let result = format!(
+            "median {:.2} ms, 99% {:.1}, worst {:.1} ({}/{} samples)",
             at(0.5),
             at(0.99),
-            at(1.0),
-            us.len()
-        )
+            f64::from(worst) / 1e3,
+            us.len(),
+            seen
+        );
+        list.lock().unwrap_or_else(|e| e.into_inner()).recycle(us);
+        result
     }
 
     /// The lines, every five seconds while requests run. An interval
@@ -268,7 +504,14 @@ mod on {
         tracing::debug!(
             "dstorage destination sizes: to 4 KiB {}, 4-16 KiB {}, 16-64 KiB {}, 64-256 KiB {}, 256 KiB-1 MiB {}, \
              1-4 MiB {}, 4-16 MiB {}, over 16 MiB {}",
-            sizes[0], sizes[1], sizes[2], sizes[3], sizes[4], sizes[5], sizes[6], sizes[7]
+            sizes[0],
+            sizes[1],
+            sizes[2],
+            sizes[3],
+            sizes[4],
+            sizes[5],
+            sizes[6],
+            sizes[7]
         );
         let mut busy = 0;
         let served: Vec<String> = ["plain", "decoded", "from the store"]
@@ -308,5 +551,27 @@ mod on {
             take(&REFUSED)
         );
         store::report();
+    }
+}
+
+#[cfg(all(test, not(feature = "diagnostics")))]
+mod slow_line_tests {
+    use super::off::{PACE_US, SLOW_US, paced};
+
+    /// Paced lines: the first is said, then none until a pace has passed.
+    #[test]
+    fn slow_lines_are_paced_by_time() {
+        use std::sync::atomic::AtomicU64;
+        let last = AtomicU64::new(0);
+        assert!(paced(&last, 10));
+        assert!(!paced(&last, 10 + PACE_US - 1));
+        assert!(paced(&last, 10 + PACE_US));
+        assert!(!paced(&last, 10 + PACE_US + 5));
+    }
+
+    /// The slow bound is the 100 ms the frame hitches are matched at.
+    #[test]
+    fn slow_is_a_tenth_of_a_second() {
+        assert_eq!(SLOW_US, 100_000);
     }
 }

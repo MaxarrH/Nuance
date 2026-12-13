@@ -12,7 +12,8 @@
 //! began.
 //! A reader of the trace finds the frames by "the title's present".
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::time::Instant;
 use larp_tracy::Zone;
 
 /// A place or stage that has a zone.
@@ -87,6 +88,47 @@ pub(crate) enum Kind {
 thread_local! {
     /// The zone of the stage this thread is in.
     static STAGE: RefCell<Option<Zone>> = const { RefCell::new(None) };
+    /// Local (`LARP_SPIKE_WHY`): the stage this thread is in, since when.
+    static STAGE_AT: Cell<Option<(Place, Instant)>> = const { Cell::new(None) };
+}
+
+/// Local (`LARP_SPIKE_WHY`): a place's name in the spike lines.
+fn named(place: Place) -> &'static str {
+    match place {
+        Place::Lock => "envoi: verrou",
+        Place::Plan => "envoi: plan",
+        Place::Blocked => "envoi: late_blocked",
+        Place::Sweep => "envoi: sweep",
+        Place::Begin => "envoi: make_waiting",
+        Place::AskOnce => "envoi: write-watch",
+        Place::Steps => "envoi: steps (copies, fills)",
+        Place::Preludes => "envoi: preludes",
+        Place::Flush => "envoi: flush",
+        Place::Snapshots => "envoi: snapshots",
+        Place::PiecesSend => "envoi: pieces_send",
+        Place::TextureSend => "envoi: texture_send",
+        Place::SmallSend => "envoi: small_send",
+        Place::CardBefore => "envoi: card_before",
+        Place::Execute => "envoi: execute+signal",
+        Place::After => "envoi: after",
+        Place::Sync => "envoi: attendu (sync)",
+        Place::Queue => "lieu: ExecuteCommandLists du jeu",
+        Place::Join => "lieu: join la file",
+        Place::Most => "lieu: attente <256 listes",
+        Place::Land => "lieu: land",
+        Place::Release => "lieu: release_held",
+        Place::Present => "lieu: present",
+        Place::Signal => "lieu: Signal",
+        Place::Wait => "lieu: Wait",
+        Place::FrameWait => "lieu: attente d'image",
+    }
+}
+
+/// Local: the stage this thread is in ends now (its time is noted).
+fn stage_end() -> Option<Place> {
+    let (place, since) = STAGE_AT.with(Cell::take)?;
+    crate::spikes::detail(named(place), since.elapsed().as_micros() as u64);
+    Some(place)
 }
 
 fn of(place: Place) -> Zone {
@@ -129,30 +171,47 @@ fn of(place: Place) -> Zone {
 pub(crate) struct Opened {
     zone: Option<Zone>,
     outer: Option<Zone>,
+    /// Local: the place itself and the stage it interrupted.
+    spike: Option<(Option<(Place, Instant)>, Option<Place>)>,
 }
 
 /// In `place` until the guard goes.
 pub(crate) fn enter(place: Place) -> Opened {
+    let spike = crate::spikes::on().then(|| (Some((place, Instant::now())), stage_end()));
     if !larp_tracy::ON {
-        return Opened { zone: None, outer: None };
+        return Opened { zone: None, outer: None, spike };
     }
     let zone = of(place);
     let outer = STAGE.with(|s| s.take());
-    Opened { zone: Some(zone), outer }
+    Opened { zone: Some(zone), outer, spike }
 }
 
 /// `Host::submit` until the guard goes: its first stage is the lock.
 pub(crate) fn submission() -> Opened {
+    let spike = crate::spikes::on().then(|| {
+        let outer = stage_end();
+        STAGE_AT.with(|s| s.set(Some((Place::Lock, Instant::now()))));
+        (None, outer)
+    });
     if !larp_tracy::ON {
-        return Opened { zone: None, outer: None };
+        return Opened { zone: None, outer: None, spike };
     }
     let zone = larp_tracy::zone!("submission");
     let outer = STAGE.with(|s| s.replace(Some(of(Place::Lock))));
-    Opened { zone: Some(zone), outer }
+    Opened { zone: Some(zone), outer, spike }
 }
 
 impl Drop for Opened {
     fn drop(&mut self) {
+        if let Some((place, outer)) = self.spike.take() {
+            stage_end();
+            if let Some((place, since)) = place {
+                crate::spikes::detail(named(place), since.elapsed().as_micros() as u64);
+            }
+            if let Some(outer) = outer {
+                STAGE_AT.with(|s| s.set(Some((outer, Instant::now()))));
+            }
+        }
         if !larp_tracy::ON {
             return;
         }
@@ -167,6 +226,10 @@ impl Drop for Opened {
 
 /// The next stage of a submission (or the next part of a place).
 pub(crate) fn to(place: Place) {
+    if crate::spikes::on() {
+        stage_end();
+        STAGE_AT.with(|s| s.set(Some((place, Instant::now()))));
+    }
     if !larp_tracy::ON {
         return;
     }

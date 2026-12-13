@@ -54,6 +54,20 @@ fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
     CLOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Local: `LARP_FPS_CAP` (20..=59) as a frame interval, read once.
+fn fps_cap() -> Option<Duration> {
+    static CAP: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| parse_fps_cap(std::env::var("LARP_FPS_CAP").ok().as_deref()))
+}
+
+fn parse_fps_cap(raw: Option<&str>) -> Option<Duration> {
+    raw?.trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|rate| (20..=59).contains(rate))
+        .map(|rate| Duration::from_secs(1) / rate)
+}
+
 /// Device method: a frame every `length` microseconds. The period is how
 /// many intervals a frame may take to reach the display (pipeline depth),
 /// not part of the rate.
@@ -69,6 +83,10 @@ pub(crate) extern "system" fn set_interval(
         us => Duration::from_micros(u64::from(us)),
     };
     tracing::info!(?interval, "frame interval: asked by the title");
+    // Local: LARP_FPS_CAP (20..=59) spaces the ticks out to that rate (e.g.
+    // 40 while the title asks for a sixtieth). Longer requests (30 Hz) stay.
+    let interval = fps_cap().map_or(interval, |cap| interval.max(cap));
+    tracing::info!(?interval, "frame interval: selected (LARP_FPS_CAP)");
     // A new interval starts from now, after the last tick handed out.
     let first = LAST
         .iter()
@@ -240,4 +258,20 @@ pub(crate) extern "system" fn statistics(
         unsafe { count.write(0) };
     }
     S_OK
+}
+
+#[cfg(test)]
+mod fps_cap_tests {
+    use super::parse_fps_cap;
+    use std::time::Duration;
+
+    #[test]
+    fn fps_cap_reads_rates_from_20_to_59() {
+        assert_eq!(parse_fps_cap(Some("40")), Some(Duration::from_millis(25)));
+        assert_eq!(parse_fps_cap(Some(" 45 ")), Some(Duration::from_secs(1) / 45));
+        assert_eq!(parse_fps_cap(Some("60")), None);
+        assert_eq!(parse_fps_cap(Some("19")), None);
+        assert_eq!(parse_fps_cap(Some("abc")), None);
+        assert_eq!(parse_fps_cap(None), None);
+    }
 }

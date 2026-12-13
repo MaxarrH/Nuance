@@ -35,7 +35,7 @@
 //! the rest ([`Queue`]'s first lane). The rest is made after the hold, beside
 //! the title, by fewer workers at a lower priority ([`role`]).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -99,6 +99,16 @@ impl Pending {
     /// What the quad mask variant of `base`'s host pipeline is made from
     /// (`super::quad_pipeline`): the same shaders and graphics state, and a key
     /// of its own.
+    /// What the host driver compiles for it, one key per shader ([`Queue::pop`]):
+    /// the shared container, and the low bit for a quad mask variant's pixel
+    /// stage, which is a program of its own (larpcity #4434).
+    fn stage_keys(&self) -> impl Iterator<Item = usize> + '_ {
+        let quad = self.base.is_some();
+        self.shaders
+            .iter()
+            .map(move |s| Arc::as_ptr(s) as usize | usize::from(quad && s.stage == "pixel"))
+    }
+
     pub(crate) fn quad_of(base: &Arc<Pending>) -> Pending {
         Pending {
             shaders: base.shaders.clone(),
@@ -1453,20 +1463,32 @@ static CREATED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// with nothing counted yet and waited the whole half second, 2.5 s of
 /// waiting in every frame in which pipelines were being made (several runs:
 /// "2504 ms waiting for pipelines" in each such frame).
+/// The frame a wait budget belongs to (none before the first wait) and what
+/// was waited of it, or is taken by a thread waiting now.
+type FrameSpent = (Option<u64>, Duration);
+
 fn run_with_frame_budget(
-    spent_lock: &Mutex<(u64, Duration)>,
+    spent_lock: &Mutex<FrameSpent>,
     budget: Duration,
     frame: u64,
     f: impl FnOnce(Duration),
 ) {
     let left = {
         let mut spent = spent_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if spent.0 != frame {
-            *spent = (frame, Duration::ZERO);
+        // The budget is the newest frame's: a thread still recording an older
+        // frame when a newer one has begun gets nothing (larpcity #4270).
+        match spent.0 {
+            Some(newest) if frame < newest => Duration::ZERO,
+            Some(newest) if frame == newest => {
+                let left = budget.saturating_sub(spent.1);
+                spent.1 += left;
+                left
+            }
+            _ => {
+                *spent = (Some(frame), budget);
+                budget
+            }
         }
-        let left = budget.saturating_sub(spent.1);
-        spent.1 += left;
-        left
     };
     if left.is_zero() {
         return;
@@ -1477,7 +1499,7 @@ fn run_with_frame_budget(
     {
         let mut spent = spent_lock.lock().unwrap_or_else(|e| e.into_inner());
         // A frame that began meanwhile has its own budget.
-        if spent.0 == frame {
+        if spent.0 == Some(frame) {
             spent.1 = spent.1.saturating_sub(left - waited);
         }
     }
@@ -1492,7 +1514,7 @@ fn wait(p: &Pending, frame: u64) {
     let _zone = larp_tracy::zone!("pipeline: wait in the frame's budget");
     // The frame the budget belongs to, and what was waited of it (or is
     // taken by a thread waiting now).
-    static SPENT: Mutex<(u64, Duration)> = Mutex::new((u64::MAX, Duration::ZERO));
+    static SPENT: Mutex<FrameSpent> = Mutex::new((None, Duration::ZERO));
     run_with_frame_budget(&SPENT, WAIT_BUDGET, frame, |left| {
         // (A graphics pipeline takes a driver well under the budget mostly;
         // one made here can take longer, and the frame's budget is spent then.)
@@ -1508,7 +1530,7 @@ fn wait(p: &Pending, frame: u64) {
 /// worker to finish `p`, never calling `make_here()` on the title thread.
 fn wait_budgeted(p: &Pending, frame: u64, budget: Duration) {
     let _zone = larp_tracy::zone!("pipeline: budgeted worker wait");
-    static SPENT: Mutex<(u64, Duration)> = Mutex::new((u64::MAX, Duration::ZERO));
+    static SPENT: Mutex<FrameSpent> = Mutex::new((None, Duration::ZERO));
     run_with_frame_budget(&SPENT, budget, frame, |left| {
         until_made(p, left);
     });
@@ -1529,6 +1551,38 @@ struct Queue {
     first: VecDeque<Arc<Pending>>,
     queued: VecDeque<Arc<Pending>>,
     requested: VecDeque<Arc<Pending>>,
+    /// Every shader a popped pipeline had ([`Pending::stage_keys`]): the
+    /// first pipeline with one has the driver compile it.
+    started: BTreeSet<usize>,
+    /// Of those, the ones the first pipeline is still being made with, and
+    /// by which worker: until that worker pops again ([`Queue::done`]).
+    compiling: Vec<(usize, usize)>,
+}
+
+/// How far into a lane [`Queue::pop_for`] looks for a pipeline whose new
+/// shaders no other worker is compiling (larpcity #4434: a material's
+/// variants run to more than 64 in the world's load).
+const GRAPHICS_SCAN: usize = 256;
+
+/// The first entry of `lane` still at `state` none of whose shaders another
+/// worker compiles for the first time, within [`GRAPHICS_SCAN`] of the
+/// front; else the front one. Only the order changes, never what is made.
+fn take_free(lane: &mut VecDeque<Arc<Pending>>, state: u8, compiling: &[(usize, usize)]) -> Option<Arc<Pending>> {
+    while lane.front().is_some_and(|p| p.queue_state.load(Ordering::Relaxed) != state) {
+        lane.pop_front();
+    }
+    let at = if compiling.is_empty() {
+        0
+    } else {
+        lane.iter()
+            .take(GRAPHICS_SCAN)
+            .position(|p| {
+                p.queue_state.load(Ordering::Relaxed) == state
+                    && !p.stage_keys().any(|k| compiling.iter().any(|&(_, c)| c == k))
+            })
+            .unwrap_or(0)
+    };
+    lane.remove(at)
 }
 
 /// The first entry of `lane` that still stands at `state`, taken off it.
@@ -1542,7 +1596,14 @@ impl Queue {
             first: VecDeque::new(),
             queued: VecDeque::new(),
             requested: VecDeque::new(),
+            started: BTreeSet::new(),
+            compiling: Vec::new(),
         }
+    }
+
+    /// Worker `worker` made what it popped last (or leaves).
+    fn done(&mut self, worker: usize) {
+        self.compiling.retain(|&(w, _)| w != worker);
     }
 
     /// Queues a pipeline (in the first lane if `first`, and counted in it
@@ -1568,14 +1629,30 @@ impl Queue {
 
     /// The next to make, and whether it is of the rest (not asked for, not
     /// of the first lane); of the rest only if `rest`.
+    #[cfg(test)]
     fn pop(&mut self, rest: bool) -> Option<(Arc<Pending>, bool)> {
+        self.pop_for(rest, usize::MAX)
+    }
+
+    /// [`Queue::pop`] for worker `worker`: in the lanes not asked for, it
+    /// passes over a pipeline whose new shader another worker is compiling
+    /// (the driver would compile it again: larpcity #4434).
+    fn pop_for(&mut self, rest: bool, worker: usize) -> Option<(Arc<Pending>, bool)> {
+        self.done(worker);
         // A requested entry can have been claimed by a title thread ([`claim`]);
         // a queued one can have been asked for since, and claimed.
-        let (p, of_rest) = match take_at(&mut self.requested, REQUESTED).or_else(|| take_at(&mut self.first, QUEUED)) {
+        let (p, of_rest) = match take_at(&mut self.requested, REQUESTED)
+            .or_else(|| take_free(&mut self.first, QUEUED, &self.compiling))
+        {
             Some(p) => (p, false),
-            None if rest => (take_at(&mut self.queued, QUEUED)?, true),
+            None if rest => (take_free(&mut self.queued, QUEUED, &self.compiling)?, true),
             None => return None,
         };
+        for key in p.stage_keys() {
+            if self.started.insert(key) {
+                self.compiling.push((worker, key));
+            }
+        }
         p.queue_state.store(MAKING, Ordering::Relaxed);
         Some((p, of_rest))
     }
@@ -1624,9 +1701,10 @@ fn next(index: usize, workers: usize) -> Option<(Arc<Pending>, bool)> {
     loop {
         let role = role(index, workers, background_workers(), DRAWN_RELEASED.load(Ordering::Relaxed));
         if role == Role::Leave {
+            queue.done(index);
             return None;
         }
-        if let Some(job) = queue.pop(role == Role::Any) {
+        if let Some(job) = queue.pop_for(role == Role::Any, index) {
             return Some(job);
         }
         queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
@@ -1927,6 +2005,28 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_older_frame_takes_none_of_a_newer_frames_budget() {
+        let budget = Duration::from_millis(500);
+        let spent: Mutex<FrameSpent> = Mutex::new((None, Duration::ZERO));
+        let mut ran = 0;
+        run_with_frame_budget(&spent, budget, 11, |left| {
+            assert_eq!(left, budget);
+            ran += 1;
+        });
+        let after_11 = *spent.lock().unwrap();
+        assert_eq!(after_11.0, Some(11));
+        run_with_frame_budget(&spent, budget, 10, |_| ran += 1);
+        assert_eq!(ran, 1, "the older frame waited");
+        assert_eq!(*spent.lock().unwrap(), after_11);
+        run_with_frame_budget(&spent, budget, 12, |left| {
+            assert_eq!(left, budget);
+            ran += 1;
+        });
+        assert_eq!(ran, 2);
+        assert_eq!(spent.lock().unwrap().0, Some(12));
+    }
+
     use super::*;
 
     #[test]
@@ -1949,6 +2049,36 @@ mod tests {
         assert!(!amd_rx9000(0x747e)); // RX 7800 XT (Navi 32)
         assert!(!amd_rx9000(0x73df)); // RX 6700 XT (Navi 22)
         assert!(!amd_rx9000(0x73bf)); // RX 6800 XT (Navi 21)
+    }
+
+    #[test]
+    fn a_worker_passes_over_a_shader_another_worker_compiles_first() {
+        let shader = |stage: &'static str, name: &str| {
+            Arc::new(Shader {
+                stage,
+                hash: name.to_owned(),
+                container: Vec::new(),
+                translated: OnceLock::new(),
+                quad: OnceLock::new(),
+            })
+        };
+        let [m1, m2] = ["m1", "m2"].map(|n| shader("mesh", n));
+        let [pa, pb, pc] = ["pa", "pb", "pc"].map(|n| shader("pixel", n));
+        let of = |m: &Arc<Shader>, p: &Arc<Shader>| Arc::new(Pending::new(vec![m.clone(), p.clone()], None));
+        let mut queue = Queue::new();
+        let [a1, a2, b1] = [of(&m1, &pa), of(&m1, &pb), of(&m2, &pc)];
+        for p in [&a1, &a2, &b1] {
+            queue.push(p, QUEUED, false);
+        }
+        let took = |queue: &mut Queue, w: usize| {
+            let (p, _) = queue.pop_for(true, w).expect("one queued");
+            p.shaders.iter().map(|s| s.hash.as_str()).collect::<Vec<_>>().join("+")
+        };
+        assert_eq!(took(&mut queue, 0), "m1+pa");
+        // m1 is being compiled by worker 0: a2 waits, not compiled twice.
+        assert_eq!(took(&mut queue, 1), "m2+pc");
+        assert_eq!(took(&mut queue, 0), "m1+pb");
+        assert!(queue.pop_for(true, 1).is_none());
     }
 
     #[test]
