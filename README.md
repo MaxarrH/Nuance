@@ -2,6 +2,25 @@
 
 **Nuance** est un lanceur pour GTA VI (version Xbox Series) sur PC avec [larp](https://github.com/larpcity/larp), la couche de compatibilité. Il regarde ton PC, choisit des réglages **sûrs** pour lui, puis les ajuste après chaque partie.
 
+<p align="center"><b>⚡ 90 images/s à l'écran avec DLSS ⚡</b><br>
+<sub>RTX 50 · génération d'images DLSS 3x · DLSS Qualité · 2560 × 1440</sub></p>
+
+## 90 images/s avec DLSS
+
+Sur les cartes **RTX 50**, Nuance active tout seul la **génération d'images DLSS 3x** (Multi Frame Generation) :
+
+1. le jeu calcule **30 images/s stables**, avec DLSS Qualité ;
+2. pour chaque image, DLSS en fabrique **2 de plus** ;
+3. résultat : **90 images/s à l'écran**, fluides, **même dans la zone la plus chargée du jeu** (mesuré sur RTX 5080).
+
+| Carte | Génération d'images | À l'écran |
+|---|---|---|
+| **RTX 50** | DLSS 3x | **90 images/s** |
+| RTX 40 | DLSS 2x | 60 images/s |
+| Autres cartes | FSR 2x | 60 images/s |
+
+Les images générées rendent le mouvement plus fluide. La réactivité à la manette reste celle des 30 images calculées, réduite au mieux par NVIDIA Reflex, qui est activé.
+
 > Ce dépôt contient le code du lanceur. Le paquet complet (`Nuance.zip` : Nuance + larp) est dans les [versions](https://github.com/MaxarrH/Nuance/releases/latest). Il ne contient ni le jeu, ni aucun fichier NVIDIA : à l'installation, Nuance télécharge les fichiers officiels NVIDIA depuis le GitHub de NVIDIA.
 
 ## Installer
