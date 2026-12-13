@@ -56,7 +56,7 @@ Generated frames make motion smoother. Input response stays that of the 30 rende
 2. Run `Nuance.exe` and follow the steps: game folder (your own copy of the Xbox Series build), saves (optional), NVIDIA setting, NVIDIA files (the last two steps do not apply to AMD cards).
 3. The very first session prepares the shaders: 10 to 30 minutes, only once.
 
-The interface of Nuance is in French.
+Nuance speaks English and French: it follows your Windows language, and the **FR | EN** button at the top of the window switches it at any time.
 
 NVIDIA files downloaded during setup, the same way VODKA does it:
 
@@ -80,6 +80,7 @@ Each file is checked against its SHA-256 hash before it is used. For Streamline,
 - **It takes over a larp you already used**: shaders already prepared (copied, or shared if space is short), saves and game folder. The old folder is never changed. On a Radeon, it first offers the last larp AMD 4.6 folder played, whose shaders match the AMD build.
 - **It imports saves** from another larp (or from a `saves` folder): yours are first set aside in `sauvegardes-gardees`, nothing is deleted, and the source folder is not changed.
 - **It can launch another larp or VODKA** as it is, with its own settings; or tune them its own way if you ask (a copy of their settings is kept).
+- **It speaks English and French**: FR | EN button at the top of the window.
 - **It updates itself** from this repository: it tells you, and installs nothing without a click.
 
 ## Safety

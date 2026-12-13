@@ -56,6 +56,8 @@ Les images générées rendent le mouvement plus fluide. La réactivité à la m
 2. Lance `Nuance.exe`, puis suis les étapes : dossier du jeu (ta propre copie de la version Xbox Series), sauvegardes (facultatif), réglage NVIDIA, fichiers NVIDIA (ces deux dernières étapes ne concernent pas les cartes AMD).
 3. La toute première partie prépare les shaders : 10 à 30 minutes, une seule fois.
 
+Nuance parle français et anglais : il suit la langue de Windows, et le bouton **FR | EN** en haut de la fenêtre la change à tout moment.
+
 Les fichiers NVIDIA téléchargés à l'installation, comme le fait VODKA :
 
 | Fichier | Source officielle |
@@ -78,6 +80,7 @@ Chaque fichier est vérifié par son empreinte SHA-256 avant d'être utilisé. P
 - **Il reprend un larp déjà utilisé** : shaders déjà préparés (copiés, ou partagés s'il manque de place), sauvegardes et dossier du jeu. L'ancien dossier n'est jamais modifié. Sur une Radeon, il propose d'abord le dernier dossier larp AMD 4.6 joué, dont les shaders vont avec le build AMD.
 - **Il importe des sauvegardes** d'un autre larp (ou d'un dossier `saves`) : les tiennes sont d'abord mises de côté dans `sauvegardes-gardees`, rien n'est effacé, et le dossier d'origine n'est pas modifié.
 - **Il peut lancer un autre larp ou VODKA** tel quel, avec ses propres réglages ; ou les régler à sa façon si tu le demandes (une copie de leurs réglages est gardée).
+- **Il parle français et anglais** : bouton FR | EN en haut de la fenêtre.
 - **Il se met à jour tout seul** depuis ce dépôt : il prévient, et n'installe rien sans un clic.
 
 ## Sécurité

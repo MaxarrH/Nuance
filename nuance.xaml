@@ -56,6 +56,14 @@
           <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.45"/></Trigger>
         </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
+    <Style x:Key="LangBtn" TargetType="Button">
+      <Setter Property="Foreground" Value="#8B93A7"/><Setter Property="FontSize" Value="11"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border Background="#00000000" Padding="6,3"><TextBlock x:Name="t" Text="{TemplateBinding Content}"/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="t" Property="Foreground" Value="#E2DCFF"/></Trigger>
+        </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    </Style>
     <Style x:Key="Chrome" TargetType="Button" BasedOn="{StaticResource Btn}">
       <Setter Property="Background" Value="#00000000"/><Setter Property="BorderBrush" Value="#00000000"/><Setter Property="Padding" Value="12,4"/><Setter Property="FontSize" Value="14"/>
     </Style>
@@ -68,6 +76,14 @@
     <Grid x:Name="TitleBar" Grid.Row="0" Height="44" Background="#00000000">
       <TextBlock Text="Nuance" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource Muted}"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <!-- langue : FR | EN -->
+        <Border VerticalAlignment="Center" Margin="0,0,10,0" CornerRadius="8" BorderBrush="#262B36" BorderThickness="1" Padding="2,0">
+          <StackPanel Orientation="Horizontal">
+            <Button x:Name="BtnFr" Style="{StaticResource LangBtn}" Content="FR" ToolTip="Français"/>
+            <TextBlock Text="|" FontSize="11" Foreground="#3A4152" VerticalAlignment="Center"/>
+            <Button x:Name="BtnEn" Style="{StaticResource LangBtn}" Content="EN" ToolTip="English"/>
+          </StackPanel>
+        </Border>
         <Button x:Name="BtnMin" Content="—" Style="{StaticResource Chrome}"/>
         <Button x:Name="BtnClose" Content="✕" Style="{StaticResource Chrome}"/>
       </StackPanel>

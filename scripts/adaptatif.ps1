@@ -35,6 +35,8 @@ param(
     [string]$DossierDonnees,
     [string]$EtatFichier,
     [string]$Partie,
+    # -Langue en : bilan (BILAN.txt) en anglais ; francais par defaut. L'etat (etat.json) reste toujours en francais.
+    [string]$Langue = 'fr',
     [string]$Carte, [int]$VramMo, [int]$Coeurs, [int]$Fils, [int]$RamGo, [string]$Ecran, [string]$Processeur, [int]$Hz
 )
 $ErrorActionPreference = 'Stop'
@@ -61,6 +63,48 @@ if ($Journal) { $logPath = $Journal }
 $report = New-Object System.Collections.Generic.List[string]
 function Say([string]$s, [string]$c = 'Gray') { Write-Host $s -ForegroundColor $c; $report.Add($s) }
 $inv = [System.Globalization.CultureInfo]::InvariantCulture
+# Texte du bilan dans la langue de Nuance (-Langue en : anglais)
+function T([string]$fr, [string]$en) { if ($Langue -eq 'en') { $en } else { $fr } }
+# Les decisions sont gardees en francais dans l'etat (Nuance les relit) : en anglais, seul le bilan affiche est traduit.
+$decisionsEn = @(
+    @("PLANTAGE de la carte pendant la partie (", "Graphics card CRASH during the session ("),
+    @(") : un cran plus bas, et ce cran n'est plus retente.", "): one step lower, and that step is not tried again."),
+    @("premiere partie avec ce build : les shaders se preparent encore pendant le jeu, elle ne compte pas.", "first session with this build: the shaders are still being prepared while playing, it doesn't count."),
+    @("partie trop courte dans le monde (", "session too short in the world ("),
+    @(" min, il en faut ", " min, it needs "),
+    @(") : rien ne change.", "): nothing changes."),
+    @("memoire de la carte pleine (", "card memory full ("),
+    @(" %) : un cran plus bas.", " %): one step lower."),
+    @("30 images/s pas tenues et carte au bout : un cran plus bas.", "30 fps not held and card maxed out: one step lower."),
+    @("30 images/s pas tenues, mais la carte n'est pas au bout : c'est le processeur (ou des chargements) qui limite ; baisser l'image n'aiderait pas.", "30 fps not held, but the card is not maxed out: the processor (or loading) is the limit; lowering the picture wouldn't help."),
+    @("tout tient avec de la marge. (Montee automatique coupee : valeur sure.)", "everything holds with headroom. (Automatic raise off: safe value.)"),
+    @("deux parties de suite avec de la marge : un cran plus haut (plus belle image).", "two sessions in a row with headroom: one step higher (prettier picture)."),
+    @("tout tient avec de la marge ; deja au plus haut permis pour cette carte.", "everything holds with headroom; already at the highest allowed for this card."),
+    @("tout tient avec de la marge (1 partie sur 2 avant de monter d'un cran).", "everything holds with headroom (1 session of 2 before going one step up)."),
+    @("tout tient, sans assez de marge pour monter : on garde ce cran.", "everything holds, without enough headroom to go up: keeping this step."),
+    @(" Generation d'images DLSS (MFG-Unlocker) en echec pendant la partie : Nuance revient a la generation FSR (recochable dans Nuance).", " DLSS frame generation (MFG-Unlocker) failed during the session: Nuance goes back to FSR frame generation (can be ticked again in Nuance)."),
+    @(" Objets sautes faute de pipeline pret ", " Objects skipped for lack of a ready pipeline "),
+    @(" % du temps, avec de la marge : attente des pipelines ", " % of the time, with headroom: pipeline wait "),
+    @(" Attente des pipelines remise a 3 ms (30 images/s pas tenues).", " Pipeline wait put back to 3 ms (30 fps not held)."),
+    @(" Distance d'affichage reduite : ", " View distance lowered: "),
+    @(" (moins d'objets detailles au loin, moins de travail pour le processeur).", " (fewer detailed objects far away, less work for the processor)."),
+    @(" Distance d'affichage deja au plus bas permis (0,5).", " View distance already at the lowest allowed (0.5)."),
+    @(" Tout est fluide : distance d'affichage remontee ", " Everything is smooth: view distance raised "),
+    @(" min dans le monde, 30 images/s tenues ", " min in the world, 30 fps held "),
+    @(" % du temps, p10 ", " % of the time, p10 "),
+    @(" images/s, carte occupee p90 ", " fps, card busy p90 "),
+    @(" %, preparation ", " %, preparing "),
+    @(" ms, memoire de la carte ", " ms, card memory "),
+    @("aucune partie a lire", "no session to read"),
+    @("auto = non dans adaptatif.ini : le cran ne bouge plus (", "auto = non in adaptatif.ini: the step no longer moves ("),
+    @("niveau impose dans adaptatif.ini : ", "level forced in adaptatif.ini: ")
+)
+function Decision-En([string]$d) {
+    if ($Langue -ne 'en') { return $d }
+    $d = $d -replace '^(\d{4}-\d\d-\d\d \d\d:\d\d) cran (\d+) -> (\d+) : ', '$1 step $2 -> $3: '   # ligne de l'historique
+    foreach ($p in $decisionsEn) { $d = $d.Replace($p[0], $p[1]) }
+    return $d
+}
 
 # ---------------------------------------------------------------- remise a zero
 if ($Reinitialiser) {
@@ -276,6 +320,7 @@ $crans = @(
     @{ console = 'series-x'; mode = 'native';           part = 1.0 }
 )
 $nomsCrans = @('0 Series S rapide', '1 Series S qualite', '2 Series X ultra performance', '3 Series X performance', '4 Series X equilibre', '5 Series X qualite', '6 Series X ultra qualite', '7 Series X natif')
+if ($Langue -eq 'en') { $nomsCrans = @('0 Series S fast', '1 Series S quality', '2 Series X ultra performance', '3 Series X performance', '4 Series X balanced', '5 Series X quality', '6 Series X ultra quality', '7 Series X native') }
 
 # Sortie (taille de l'image envoyee a l'ecran) en Series X : l'ecran, sans depasser 1440p (une sortie 4K fait
 # travailler la generation d'images en 4K). 1080p si la carte a moins de 10 Go ou est peu puissante.
@@ -662,21 +707,22 @@ if ($c.console -eq 'series-x' -and $hw.vramMo -gt 0 -and $hw.vramMo -le 12500) {
 
 # ---------------------------------------------------------------- 6. bilan
 $report.Clear()
+if ($Langue -eq 'en') { [System.Threading.Thread]::CurrentThread.CurrentCulture = $inv }   # bilan anglais : 5.3 ms (pas 5,3 ms)
 Say "=== LarpMH adaptatif - $(Get-Date -Format 'yyyy-MM-dd HH:mm') ===" 'Cyan'
-Say ("PC : {0} ({1} Mo, pilote {2}) ; {3} ({4} coeurs, {5} fils{6}) ; {7} Go de RAM ; ecran {8}x{9}" -f $hw.carte, $hw.vramMo, $hw.pilote, $hw.cpu, $hw.coeurs, $hw.fils, $(if ($hybride) { ', coeurs rapides et lents' } else { '' }), $hw.ramGo, $hw.ecranL, $hw.ecranH)
-Say ("Puissance estimee : {0} (RTX 5080 = 100){1} ; famille {2}" -f $score, $(if ($connue) { '' } else { ', carte inconnue de la table : estimation prudente' }), $famille)
-if ($famille -eq 'amd' -and $sansRT) { Say ('ATTENTION : carte AMD sans ray tracing materiel ({0}) : larp refuse de lancer le jeu sur cette carte (il lui faut une RX 6000 ou plus recente).' -f $genAmd) 'Yellow' }
-elseif ($buildAmd) { Say ('Carte AMD {0} : build AMD de Nuance (larp 4.6 AMD, profil Best Balance) ; reglage {1}.' -f $genAmd, $(if ($mesureeAmd) { 'mesure sur cette carte' } else { 'estime pour cette carte (mesure seulement sur RX 7900 XTX)' })) 'Green' }
-elseif ($famille -eq 'amd') { Say ('Carte AMD {0} : FSR pour l''image et la generation d''images. Ce build de larp n''a pas encore ete verifie sur une vraie Radeon : defauts d''image possibles.' -f $genAmd) 'Yellow' }
-elseif ($famille -in 'intel', 'autre') { Say 'ATTENTION : ce build est fait et teste pour NVIDIA. Sur Intel il peut avoir des defauts d''image.' 'Yellow' }
-if ($famille -eq 'gtx') { Say 'ATTENTION : carte sans ray tracing materiel (GTX ou plus ancienne) : le jeu risque de ne pas tourner.' 'Yellow' }
-if ($integreeSeule) { Say 'ATTENTION : seule une carte graphique integree au processeur a ete trouvee : le jeu risque de ne pas tourner.' 'Yellow' }
-Say "Derniere partie : $decision"
-Say ("Attente des pipelines : {0} ms ; distance d'affichage : {1}{2}" -f $(if ($buildAmd) { 7 } else { $etat.attente }), $want["untested|$cleDistance"], $(if ($distAuto) { ' (ajustee si le processeur limite)' } else { ' (reglage automatique coupe)' }))
-Say ("Cran {0} sur 7 (depart {1}, plafond {2}) : {3}, image envoyee en {4}, generation d'images {5} {6}, textures {7}, modele DLSS {8}, limite {9} images/s" -f $niveau, $depart, $etat.plafond, $nomsCrans[$niveau], $want['picture|resolution'], $fgGen, $fgX, $textures, $(if ($preset) { $preset } else { '-' }), $limite) 'Green'
-foreach ($m in $manuels) { Say "  garde tel quel (change par toi) : $m" }
-for ($i = 0; $i -lt $crans.Count; $i++) { Say ("  cran {0} : cout estime {1:N1} ms {2}" -f $nomsCrans[$i], (Cout $i), $(if ($i -eq $niveau) { '<- maintenant' } elseif ($i -gt $etat.plafond) { '(au-dessus du plafond)' } else { '' })) }
-if (@($etat.historique).Count) { Say 'Historique :'; @($etat.historique) | Select-Object -Last 8 | ForEach-Object { Say "  $_" } }
+Say ((T "PC : {0} ({1} Mo, pilote {2}) ; {3} ({4} coeurs, {5} fils{6}) ; {7} Go de RAM ; ecran {8}x{9}" "PC: {0} ({1} MB, driver {2}); {3} ({4} cores, {5} threads{6}); {7} GB of RAM; screen {8}x{9}") -f $hw.carte, $hw.vramMo, $hw.pilote, $hw.cpu, $hw.coeurs, $hw.fils, $(if ($hybride) { T ', coeurs rapides et lents' ', fast and slow cores' } else { '' }), $hw.ramGo, $hw.ecranL, $hw.ecranH)
+Say ((T "Puissance estimee : {0} (RTX 5080 = 100){1} ; famille {2}" "Estimated power: {0} (RTX 5080 = 100){1}; family {2}") -f $score, $(if ($connue) { '' } else { T ', carte inconnue de la table : estimation prudente' ', card not in the table: careful estimate' }), $famille)
+if ($famille -eq 'amd' -and $sansRT) { Say ((T 'ATTENTION : carte AMD sans ray tracing materiel ({0}) : larp refuse de lancer le jeu sur cette carte (il lui faut une RX 6000 ou plus recente).' 'WARNING: AMD card without hardware ray tracing ({0}): larp refuses to start the game on this card (it needs an RX 6000 or newer).') -f $genAmd) 'Yellow' }
+elseif ($buildAmd) { Say ((T 'Carte AMD {0} : build AMD de Nuance (larp 4.6 AMD, profil Best Balance) ; reglage {1}.' 'AMD card {0}: Nuance''s AMD build (larp 4.6 AMD, Best Balance profile); setting {1}.') -f $genAmd, $(if ($mesureeAmd) { T 'mesure sur cette carte' 'measured on this card' } else { T 'estime pour cette carte (mesure seulement sur RX 7900 XTX)' 'estimated for this card (only measured on RX 7900 XTX)' })) 'Green' }
+elseif ($famille -eq 'amd') { Say ((T 'Carte AMD {0} : FSR pour l''image et la generation d''images. Ce build de larp n''a pas encore ete verifie sur une vraie Radeon : defauts d''image possibles.' 'AMD card {0}: FSR for upscaling and frame generation. This larp build has not been checked on a real Radeon yet: picture glitches possible.') -f $genAmd) 'Yellow' }
+elseif ($famille -in 'intel', 'autre') { Say (T 'ATTENTION : ce build est fait et teste pour NVIDIA. Sur Intel il peut avoir des defauts d''image.' 'WARNING: this build is made and tested for NVIDIA. On Intel it may have picture glitches.') 'Yellow' }
+if ($famille -eq 'gtx') { Say (T 'ATTENTION : carte sans ray tracing materiel (GTX ou plus ancienne) : le jeu risque de ne pas tourner.' 'WARNING: card without hardware ray tracing (GTX or older): the game may not run.') 'Yellow' }
+if ($integreeSeule) { Say (T 'ATTENTION : seule une carte graphique integree au processeur a ete trouvee : le jeu risque de ne pas tourner.' 'WARNING: only graphics built into the processor were found: the game may not run.') 'Yellow' }
+Say ((T "Derniere partie : " "Last session: ") + (Decision-En $decision))
+Say ((T "Attente des pipelines : {0} ms ; distance d'affichage : {1}{2}" "Pipeline wait: {0} ms; view distance: {1}{2}") -f $(if ($buildAmd) { 7 } else { $etat.attente }), $want["untested|$cleDistance"], $(if ($distAuto) { T ' (ajustee si le processeur limite)' ' (adjusted if the processor is the limit)' } else { T ' (reglage automatique coupe)' ' (automatic setting off)' }))
+Say ((T "Cran {0} sur 7 (depart {1}, plafond {2}) : {3}, image envoyee en {4}, generation d'images {5} {6}, textures {7}, modele DLSS {8}, limite {9} images/s" "Step {0} of 7 (start {1}, ceiling {2}): {3}, picture sent at {4}, frame generation {5} {6}, textures {7}, DLSS model {8}, limit {9} fps") -f $niveau, $depart, $etat.plafond, $nomsCrans[$niveau], $want['picture|resolution'], $fgGen, $fgX, $textures, $(if ($preset) { $preset } else { '-' }), $limite) 'Green'
+foreach ($m in $manuels) { Say ((T "  garde tel quel (change par toi) : " "  kept as is (changed by you): ") + $m) }
+for ($i = 0; $i -lt $crans.Count; $i++) { Say ((T "  cran {0} : cout estime {1:N1} ms {2}" "  step {0}: estimated cost {1:N1} ms {2}") -f $nomsCrans[$i], (Cout $i), $(if ($i -eq $niveau) { T '<- maintenant' '<- now' } elseif ($i -gt $etat.plafond) { T '(au-dessus du plafond)' '(above the ceiling)' } else { '' })) }
+if (@($etat.historique).Count) { Say (T 'Historique :' 'History:'); @($etat.historique) | Select-Object -Last 8 | ForEach-Object { Say ("  " + (Decision-En $_)) } }
 $bilan = Join-Path $here 'BILAN.txt'; if ($Externe) { $bilan = [IO.Path]::ChangeExtension($EtatFichier, '.bilan.txt') }
 $report | Set-Content -Encoding utf8 $bilan
 $etat | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $statePath -Encoding utf8
