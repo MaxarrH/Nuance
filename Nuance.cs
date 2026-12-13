@@ -28,8 +28,8 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Nuance")]
 [assembly: AssemblyCompany("LarpMH")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later (larp / LarpMH)")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace Nuance
 {
@@ -612,7 +612,14 @@ namespace Nuance
             Tb("PcDisk").Text = disk.Contains("SSD") ? disk + " ✓" : disk.Contains("HDD") ? "Disque dur : lent pour ce jeu" : (S(Inf["dossierJeu"]) != "" ? "inconnu" : "choisis d'abord le dossier du jeu");
             string fam = S(Inf["famille"]);
             var badge = E<Border>("PcBadge"); var bt = Tb("PcBadgeText");
-            if (fam == "amd" || fam == "intel" || fam == "autre") { badge.Background = Hex("#3A2A12"); bt.Foreground = Hex("#FFC46B"); bt.Text = "⚠ Carte non NVIDIA : ce build est fait pour NVIDIA. Il démarre, mais l'image peut avoir des défauts."; }
+            bool rt = !p.ContainsKey("rt") || B(p["rt"]);
+            string genAmd = p.ContainsKey("generation") ? S(p["generation"]) : "";
+            if (p.ContainsKey("integree") && B(p["integree"])) { badge.Background = Hex("#3A1A1A"); bt.Foreground = Hex("#FF8A8A"); bt.Text = "⚠ Seule la carte graphique intégrée au processeur a été trouvée : le jeu risque de ne pas tourner."; }
+            else if (fam == "amd" && !rt) { badge.Background = Hex("#3A1A1A"); bt.Foreground = Hex("#FF8A8A"); bt.Text = "⚠ Carte AMD sans ray tracing" + (genAmd != "" ? " (" + genAmd + ")" : "") + " : larp ne lance pas le jeu sur cette carte. Il faut une Radeon RX 6000 ou plus récente."; }
+            else if (fam == "amd" && Inf.ContainsKey("buildAmd") && B(Inf["buildAmd"]) && B(Inf["mesuree"])) { badge.Background = Hex("#17321F"); bt.Foreground = Hex("#7EE2A0"); bt.Text = "✓ Radeon mesurée dans ce jeu (profil Best Balance, RX 7900 XTX) : build AMD de Nuance, réglage recommandé vérifié."; }
+            else if (fam == "amd" && Inf.ContainsKey("buildAmd") && B(Inf["buildAmd"])) { badge.Background = Hex("#1E2433"); bt.Foreground = Hex("#A9C7FF"); bt.Text = "Carte AMD Radeon" + (genAmd != "" ? " (" + genAmd + ")" : "") + " : build AMD de Nuance (larp 4.6 AMD). Réglage estimé pour cette carte (mesuré seulement sur RX 7900 XTX) ; Nuance le corrige après tes parties si besoin."; }
+            else if (fam == "amd") { badge.Background = Hex("#3A2A12"); bt.Foreground = Hex("#FFC46B"); bt.Text = "Carte AMD Radeon" + (genAmd != "" ? " (" + genAmd + ")" : "") + " : FSR pour l'image et la génération d'images. Ce build de larp n'a pas encore été vérifié sur Radeon : l'image peut avoir des défauts."; }
+            else if (fam == "intel" || fam == "autre") { badge.Background = Hex("#3A2A12"); bt.Foreground = Hex("#FFC46B"); bt.Text = "⚠ Carte non NVIDIA : ce build est fait pour NVIDIA. Il démarre, mais l'image peut avoir des défauts."; }
             else if (fam == "gtx") { badge.Background = Hex("#3A1A1A"); bt.Foreground = Hex("#FF8A8A"); bt.Text = "⚠ Carte sans ray tracing : le jeu risque de ne pas tourner."; }
             else if (B(Inf["mesuree"])) { badge.Background = Hex("#17321F"); bt.Foreground = Hex("#7EE2A0"); bt.Text = "✓ Carte mesurée dans ce jeu : réglage recommandé vérifié."; }
             else { badge.Background = Hex("#1E2433"); bt.Foreground = Hex("#A9C7FF"); bt.Text = "Réglage recommandé estimé avec une marge de sécurité. Nuance le corrige après tes parties si besoin."; }
@@ -628,6 +635,7 @@ namespace Nuance
             PaintMfg();
             int att = Inf.ContainsKey("attente") ? I(Inf["attente"]) : 3;
             Tb("AutoNote").Text = "Si le jeu ralentit, Nuance redescend d'un cran tout seul. Attente des pipelines : " + att + " ms (ajustée tout seul, de 2 à 5 ms).";
+            if (Inf.ContainsKey("attenteFixe") && I(Inf["attenteFixe"]) > 0) Tb("AutoNote").Text = "Si le jeu ralentit, Nuance redescend d'un cran tout seul. Attente des pipelines : " + I(Inf["attenteFixe"]) + " ms (fixée par le profil Best Balance).";
             if (Ext != null) Tb("AutoNote").Text = "Si le jeu ralentit, Nuance redescend d'un cran tout seul. Attente des pipelines : " + (IsVodka(Ext) ? "VODKA prépare ses pipelines à sa façon." : "fixée par le lanceur de ce larp.");
             ShowLevel(I(Inf["niveau"]));
             // dernière partie
@@ -652,7 +660,7 @@ namespace Nuance
             if (Ext == null)
             {
                 Tb("LarpName").Text = "Nuance (intégré)";
-                Tb("Chip").Text = "build LarpMH · base v1.3.0 · génération " + genTxt + " · réglages sûrs";
+                Tb("Chip").Text = (Inf.ContainsKey("buildAmd") && B(Inf["buildAmd"]) ? "build AMD · larp 4.6 AMD" : "build LarpMH · base v1.3.0") + " · génération " + genTxt + " · réglages sûrs";
                 SetQualityEnabled(true);
             }
             else
@@ -751,7 +759,7 @@ namespace Nuance
             string console = S(c["console"]) == "series-s" ? "Xbox Series S (version allégée du jeu)" : "Xbox Series X (version complète)";
             string gen = Regex.Replace(S(Inf["generation"]), "^(dlss|fsr) ", "");
             string mode; if (!Modes.TryGetValue(S(c["mode"]), out mode)) mode = S(c["mode"]);
-            Tb("LvlDetail").Text = console + " · " + up + " " + mode + " · génération d'images " + gen + " · limite 30 images/s";
+            Tb("LvlDetail").Text = console + " · " + up + " " + mode + " · génération d'images " + gen + " · limite " + (Inf.ContainsKey("limite") ? I(Inf["limite"]) : 30) + " images/s";
             int reco = I(Inf["recommande"]), plafond = I(Inf["plafond"]);
             bool sous = B(Inf["sousMinimum"]);
             E<Border>("RecoChip").Visibility = i == reco ? Visibility.Visible : Visibility.Collapsed;
@@ -951,7 +959,11 @@ namespace Nuance
                 {
                     string full = Path.GetFullPath(d).TrimEnd('\\');
                     bool inside = found.Any(f => full.StartsWith(f + "\\", StringComparison.OrdinalIgnoreCase));
-                    if (!inside && !full.Equals(Here, StringComparison.OrdinalIgnoreCase) && IsLarpFolder(full)) found.Add(full);
+                    // Racine d'un disque (« C: ») : jamais un dossier larp. Sinon Path.Combine("C:", @"bin\larp.exe") vise le dossier courant
+                    // du disque, « C: » était pris pour un larp et tout le reste du disque (le Bureau compris) était ignoré.
+                    bool racine = full.EndsWith(":");
+                    if (racine) full += "\\";
+                    if (!racine && !inside && !full.Equals(Here, StringComparison.OrdinalIgnoreCase) && IsLarpFolder(full)) found.Add(full);
                     if (depth > 0) foreach (var c in Directory.GetDirectories(full)) walk(c, depth - 1);
                 }
                 catch { }
@@ -961,11 +973,14 @@ namespace Nuance
             if (vc != null && !vc.Equals(Here, StringComparison.OrdinalIgnoreCase)) found.Add(Path.GetFullPath(vc).TrimEnd('\\'));
             // D'abord une v1.3.0 (mêmes shaders que Nuance), puis la plus récemment jouée
             // v1.3.0 sans correctif de la v1.3.1 = exactement les mêmes shaders que Nuance ; puis toute v1.3 ; puis le reste
-            Func<string, int> fit = d => { string b = BuildLine(d); return b.Contains("v1.3.0") && !b.Contains("v1.3.1") ? 2 : b.Contains("v1.3") ? 1 : 0; };
+            // Radeon avec le build AMD de Nuance (larp 4.6 AMD) : d'abord un dossier larp-amd 4.6 (FSR dans bin\fidelityfx, comme Best Balance),
+            // dont les shaders vont avec ce build. Sinon (NVIDIA) : rien ne change.
+            bool amdB = Inf != null && Inf.ContainsKey("buildAmd") && B(Inf["buildAmd"]);
+            Func<string, int> fit = d => { if (amdB) return !IsVodka(d) && File.Exists(Path.Combine(d, @"bin\larp.exe")) && File.Exists(Path.Combine(d, @"bin\fidelityfx\amd_fidelityfx_loader_dx12.dll")) ? 3 : 0; string b = BuildLine(d); return b.Contains("v1.3.0") && !b.Contains("v1.3.1") ? 2 : b.Contains("v1.3") ? 1 : 0; };
             Func<string, int> hasShaders = d => { try { var x = Path.Combine(d, @"cache\shaders"); return Directory.Exists(x) && Directory.EnumerateFileSystemEntries(x).Any() ? 1 : 0; } catch { return 0; } };
             return found.Where(d => IsVodka(d) || Directory.Exists(Path.Combine(d, "cache")) || Directory.Exists(Path.Combine(d, @"data\7952987A\saves")))
                 .OrderByDescending(fit).ThenByDescending(hasShaders)
-                .ThenByDescending(d => { var x = Path.Combine(d, "data"); return Directory.Exists(x) ? Directory.GetLastWriteTime(x) : Directory.GetLastWriteTime(d); })
+                .ThenByDescending(d => { if (amdB) { try { var lg = Path.Combine(d, "logs"); if (Directory.Exists(lg)) { var f = new DirectoryInfo(lg).EnumerateFiles("*.log").OrderByDescending(z => z.LastWriteTime).FirstOrDefault(); if (f != null) return f.LastWriteTime; } } catch { } } var x = Path.Combine(d, "data"); return Directory.Exists(x) ? Directory.GetLastWriteTime(x) : Directory.GetLastWriteTime(d); })
                 .ToList();
         }
         static long DirSize(string d)
@@ -1358,7 +1373,7 @@ namespace Nuance
                 }
                 report.Add("3/3 Réglage NVIDIA (tas de shaders 2048 Mo) : " + (heapOk ? "fait" : "MANQUANT"));
             }
-            else report.Add("3/3 Carte non NVIDIA : pas de réglage NVIDIA");
+            else report.Add("3/3 Carte " + (S(D(Inf["pc"])["vendeur"]) == "amd" ? "AMD" : "non NVIDIA") + " : rien à régler à cette étape");
             var pc = D(Inf["pc"]);
             report.Add("PC : " + S(pc["carte"]) + " (" + S(pc["vramMo"]) + " Mo, pilote " + S(pc["pilote"]) + ") ; " + S(pc["cpu"]) + " ; " + S(pc["ramGo"]) + " Go ; écran " + S(pc["ecranL"]) + "x" + S(pc["ecranH"]) + " " + S(pc["hz"]) + " Hz ; disque " + S(pc["disque"]));
             if (heapOk)

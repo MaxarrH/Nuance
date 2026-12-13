@@ -87,7 +87,9 @@ function Get-Hardware {
         } catch { }
     }
     $vcs = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -and $_.Name -notmatch 'Basic|Remote|Virtual|Parsec|Meta' })
-    if (-not $hw.carte) {
+    # Une carte NVIDIA est la : detection d'origine, inchangee (Nuance 1.0.0)
+    $nvidiaVue = @($vcs | Where-Object { $_.Name -match 'NVIDIA|GeForce|RTX' }).Count -gt 0
+    if (-not $hw.carte -and $nvidiaVue) {
         $best = $vcs | Sort-Object { if ($_.Name -match 'NVIDIA|GeForce|RTX') { 3 } elseif ($_.Name -match 'Radeon|AMD') { 2 } elseif ($_.Name -match 'Arc') { 1 } else { 0 } } -Descending | Select-Object -First 1
         if ($best) {
             $hw.carte = $best.Name.Trim()
@@ -99,6 +101,37 @@ function Get-Hardware {
                 if ($k -and $k.DriverDesc -eq $best.Name -and $k.'HardwareInformation.qwMemorySize') { $hw.vramMo = [int]([uint64]$k.'HardwareInformation.qwMemorySize' / 1MB) }
             }
             if (-not $hw.vramMo -and $best.AdapterRAM) { $hw.vramMo = [int]($best.AdapterRAM / 1MB) }
+        }
+    }
+    if (-not $hw.carte) {
+        # Pas de carte NVIDIA : choix de la vraie carte (AMD, Intel), jamais la carte integree si une autre existe
+        # Cle du pilote de chaque carte : vraie memoire (qwMemorySize ; AdapterRAM plafonne a 4 Go) et version Adrenalin (AMD)
+        $reg = @{}
+        $cls = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+        Get-ChildItem $cls -ErrorAction SilentlyContinue | ForEach-Object {
+            $k = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+            if ($k -and $k.DriverDesc -and -not $reg.ContainsKey([string]$k.DriverDesc)) { $reg[[string]$k.DriverDesc] = $k }
+        }
+        # Une carte integree au processeur (Ryzen ou Intel) n'est jamais choisie a cote d'une vraie carte :
+        # avant, deux Radeon (RX 7900 XTX + Radeon Graphics du Ryzen) etaient a egalite et la premiere de Windows gagnait.
+        $cands = @(foreach ($v in $vcs) {
+            $k = $reg[[string]$v.Name]; $mo = 0
+            if ($k -and $k.'HardwareInformation.qwMemorySize') { $mo = [int]([uint64]$k.'HardwareInformation.qwMemorySize' / 1MB) }
+            if (-not $mo -and $v.AdapterRAM) { $mo = [int]($v.AdapterRAM / 1MB) }
+            $integree = ($v.Name -match 'Radeon' -and $v.Name -notmatch '\bRX\b|\bPro\b|\bW\d{4}|Radeon VII') -or ($v.Name -match 'Intel' -and $v.Name -match 'UHD|Iris|HD Graphics|^Intel\(R\) Arc\(TM\) Graphics$')
+            $prio = 0
+            if ($v.Name -match 'NVIDIA|GeForce|RTX') { $prio = 3 } elseif ($v.Name -match 'Radeon|AMD') { $prio = 2 } elseif ($v.Name -match 'Arc') { $prio = 1 }
+            if ($integree) { $prio = -1 }
+            [pscustomobject]@{ v = $v; mo = $mo; prio = $prio; integree = [bool]$integree; k = $k }
+        })
+        $best = $cands | Sort-Object @{ Expression = 'prio'; Descending = $true }, @{ Expression = 'mo'; Descending = $true } | Select-Object -First 1
+        if ($best) {
+            $hw.carte = $best.v.Name.Trim()
+            if ($hw.carte -match 'NVIDIA|GeForce') { $hw.vendeur = 'nvidia' } elseif ($hw.carte -match 'Radeon|AMD') { $hw.vendeur = 'amd' } elseif ($hw.carte -match 'Intel') { $hw.vendeur = 'intel' }
+            $hw.vramMo = $best.mo
+            $hw['integree'] = $best.integree
+            $hw.pilote = [string]$best.v.DriverVersion
+            if ($best.k -and $best.k.RadeonSoftwareVersion) { $hw.pilote = 'Adrenalin ' + [string]$best.k.RadeonSoftwareVersion + ' (' + $hw.pilote + ')' }
         }
     }
     $scr = $vcs | Where-Object { $_.CurrentHorizontalResolution } | Sort-Object { [int]$_.CurrentHorizontalResolution * [int]$_.CurrentVerticalResolution } -Descending | Select-Object -First 1
@@ -164,6 +197,7 @@ try {
     }
 } catch { }
 # Valeurs imposees pour les essais (simuler un autre PC)
+$vendeurReel = $hw.vendeur
 if ($Carte) { $hw.carte = $Carte; if ($Carte -match 'NVIDIA|GeForce|RTX|GTX') { $hw.vendeur = 'nvidia' } elseif ($Carte -match 'Radeon|AMD') { $hw.vendeur = 'amd' } elseif ($Carte -match 'Intel|Arc') { $hw.vendeur = 'intel' } else { $hw.vendeur = 'autre' } }
 if ($VramMo) { $hw.vramMo = $VramMo }
 if ($Coeurs) { $hw.coeurs = $Coeurs }
@@ -183,6 +217,27 @@ if ($hw.vendeur -eq 'nvidia') {
     elseif ($name -match 'RTX\s*20\d\d|TITAN RTX') { $famille = 'rtx20' }
     else { $famille = 'gtx' }
 } elseif ($hw.vendeur -eq 'amd') { $famille = 'amd' } elseif ($hw.vendeur -eq 'intel') { $famille = 'intel' }
+# Generation AMD et ray tracing materiel (larp s'arrete sans DirectX ray tracing : RX 5000 / RDNA 1, Vega, Polaris)
+$integreeSeule = [bool]$hw['integree'] -and -not $Carte; $sansRT = ($famille -eq 'gtx'); $genAmd = ''
+if ($famille -eq 'amd') {
+    if ($name -match 'RX\s*9\d{3}') { $genAmd = 'RDNA 4' }
+    elseif ($name -match 'RX\s*7\d{3}') { $genAmd = 'RDNA 3' }
+    elseif ($name -match 'RX\s*6\d{3}') { $genAmd = 'RDNA 2' }
+    elseif ($name -match 'RX\s*5\d{3}') { $genAmd = 'RDNA 1'; $sansRT = $true }
+    elseif ($name -match 'VEGA|RADEON\s*VII|RX\s*5[0-9]0\b|RX\s*4[0-9]0\b|\bR[579]\s') { $genAmd = 'GCN'; $sansRT = $true }
+    elseif ($integreeSeule) { $genAmd = 'integree' }
+}
+# NVIDIA : rien de plus (sortie identique a Nuance 1.0.0). Autres cartes : trois champs pour le lanceur.
+if ($hw.Contains('integree')) { $hw.Remove('integree') }
+if ($hw.vendeur -ne 'nvidia') { $hw.integree = $integreeSeule; $hw.generation = $genAmd; $hw.rt = -not $sansRT }
+elseif ($vendeurReel -ne 'nvidia') { $hw.pilote = '' }   # essai d'une carte NVIDIA sur un PC qui n'en a pas : pas de pilote, comme avant
+# Radeon : le build AMD de Nuance (bin\amd : larp 4.6 AMD et ses correctifs, celui du profil Best Balance) quand il est la.
+# NVIDIA, Intel et un autre larp : rien ne change (bin\larp.exe).
+$binLarp = $bin; $buildAmd = $false; $mesureeAmd = $false
+if ($famille -eq 'amd' -and -not $sansRT -and -not $integreeSeule -and -not $Externe -and (Test-Path (Join-Path $bin 'amd\larp.exe'))) { $binLarp = Join-Path $bin 'amd'; $buildAmd = $true }
+# Mesure sur une vraie Radeon : RX 7900 XTX avec le profil Best Balance (12/12/2026, 12 parties, ~3 h : 35 images/s tenues
+# 93 a 98 % du temps). Les autres Radeon : estimation avec la marge habituelle.
+if ($buildAmd -and $name -match 'RX\s*7900\s*XTX') { $mesureeAmd = $true }
 
 # Puissance estimee, RTX 5080 = 100 (ordre de grandeur en 1440p avec ray tracing ; ESTIMATIONS, pas des mesures).
 # Seule la RTX 5080 a ete mesuree dans ce jeu ; le reste se corrige tout seul apres les premieres parties.
@@ -261,9 +316,10 @@ for ($i = 0; $i -lt $crans.Count; $i++) { if ((Cout $i) -le $budget) { $depart =
 # Garde-fous de memoire de la carte
 $max = $crans.Count - 1
 if ($hw.vramMo -gt 0 -and $hw.vramMo -lt 6000) { $max = 0 } elseif ($hw.vramMo -gt 0 -and $hw.vramMo -lt 7500) { $max = 1 } elseif ($hw.vramMo -gt 0 -and $hw.vramMo -lt 10000) { $max = 4 }
-if ($famille -eq 'gtx') { $max = [math]::Min($max, 1) }
+if ($famille -eq 'gtx' -or $sansRT) { $max = [math]::Min($max, 1) }
 if (-not $connue -or $famille -in 'amd', 'intel', 'autre') { $depart = $depart - 1 }   # inconnu ou non NVIDIA : un cran plus prudent
 $depart = [math]::Max(0, [math]::Min($depart, $max))
+if ($mesureeAmd) { $depart = [math]::Min(4, $max); $mesuree = $true }   # Best Balance : Series X equilibre (FSR equilibre), mesure
 
 # Textures : selon la memoire de la carte
 $textures = 'full'
@@ -347,6 +403,8 @@ if ($Infos) {
         cache = $cacheDir; cachePartage = $cachePartage
         partieLue = [bool]((Test-Path -LiteralPath $logPath) -and ((Get-Item -LiteralPath $logPath).LastWriteTimeUtc.ToString('o') -ne $etat.dernierJournal))
     }
+    # Radeon seulement (sortie NVIDIA inchangee) : build AMD de Nuance et attente fixe de son profil
+    if ($famille -eq 'amd') { $info.buildAmd = $buildAmd; $info.attenteFixe = $(if ($buildAmd) { 7 } else { 0 }); $info.limite = $(if ($buildAmd) { 35 } else { 30 }) }
     if (-not (Test-Path -LiteralPath $statePath)) { $etat | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $statePath -Encoding utf8 }
     $info | ConvertTo-Json -Depth 6 -Compress
     return
@@ -483,6 +541,15 @@ if ($hw.vendeur -eq 'nvidia' -and -not $Externe) { $want['picture|reflex'] = 'on
 if ($c.console -eq 'series-x') { $want['picture|resolution'] = "${sortieL}x${sortieH}" } else { $want['picture|resolution'] = '1920x1080' }
 $want['untested|directional_shadow_quality'] = 'medium'
 $want['untested|local_shadow_quality'] = 'medium'
+if ($buildAmd) {
+    # Profil Best Balance (settings.ini de la RX 7900 XTX mesuree)
+    if ($mesureeAmd) { $want['untested|directional_shadow_quality'] = 'default'; $want['untested|local_shadow_quality'] = 'default' }
+    $want['picture|frame_rate'] = '40'; $want['untested|desired_fps'] = '40'; $want['picture|motion_blur'] = 'off'
+    $want['untested|volumetrics_quality'] = 'medium'
+    $want['untested|ped_max_texture_quality'] = 'medium'
+    if ($hw.vramMo -ge 15000) { $want['untested|texture_quality'] = 'high' }
+    $want['picture|antilag2'] = 'on'   # AMD Anti-Lag 2 (gere par ce build ; il se coupe tout seul pendant la generation d'images)
+}
 # Distance d'affichage (object_detail_distance ; VODKA et les larp plus anciens l'appellent encore lod_scale) : 1 = celle du jeu.
 # On ecrit le nom que le fichier de CE larp utilise deja.
 $cleDistance = 'object_detail_distance'
@@ -567,6 +634,28 @@ if ($hybride) { $env:LARP_CORES = 'fast'; $env:LARP_STORAGE_CORES = 'other' }
 if ($hw.ramGo -ge 24) { $env:LARP_DSTORAGE_STAGING_MB = '128'; $env:LARP_UPLOAD_HEAP_SPARES = '8' } else { $env:LARP_DSTORAGE_STAGING_MB = '64'; $env:LARP_UPLOAD_HEAP_SPARES = '4' }
 # Copies dans des tas a zero : +2 Go de memoire de la carte mesures ; seulement a 16 Go et plus
 if ($hw.vramMo -ge 15000) { $env:LARP_ZEROED_COPIES = '1' } else { $env:LARP_ZEROED_COPIES = '0' }
+$limite = '30'
+if ($buildAmd) {
+    # Build AMD : EXACTEMENT les variables de larp-amd-46-proxy.cmd (Best Balance, le meilleur build mesure sur Radeon),
+    # aucune de celles de Nuance pour le build NVIDIA. Seuls les dossiers de donnees et de cache restent ceux de Nuance.
+    Get-ChildItem env:LARP_* | Where-Object { $_.Name -notin 'LARP_DATA_DIR', 'LARP_CACHE_DIR' } | ForEach-Object { Remove-Item "env:$($_.Name)" }
+    $env:LARP_FSR_PATH = $(if (Test-Path (Join-Path $binLarp 'fsr\amd_fidelityfx_loader_dx12.dll')) { Join-Path $binLarp 'fsr' } else { Join-Path $bin 'fsr' })
+    $env:LARP_SHADER_REPLACE = Join-Path $binLarp 'shader-replace'
+    $env:LARP_PROMPTS = 'playstation'
+    $env:LARP_DS_TRIGGERS = '0'
+    $env:LARP_KEYBOARD_DRIVING = '0'
+    $env:LARP_DISPLAY_MODE = 'borderless'
+    $env:LARP_PRELOAD_THREADS = 'high'
+    $env:LARP_UPLOAD_HEAP_SPARES = '4'
+    $env:LARP_PIPELINE_WAIT_MS = '7'      # anti-gel : un objet dont le pipeline n'est pas pret est saute quelques images
+    $env:LARP_FPS_CAP = '35'              # le jeu demande 60 meme avec frame_rate 40
+    $env:LARP_SKIP_BINK = '1'             # logos et intro sautes
+    $env:LARP_FSR_FG_PROXY = '1'          # la chaine d'affichage d'AMD montre et cadence les images generees (FSR 3.1.7)
+    $env:LARP_PERF_OVERLAY = 'mini'       # mini compteur (F9 : mini > complet > cache)
+    $env:LARP_MNK = '1'                   # clavier/souris, touches de bin\amd\bindings.ini
+    $env:LARP_BINDINGS_ONLY = '1'
+    $limite = '35'
+}
 $args_ = @('--console', $c.console)
 # Budget de streaming : recommandation larp pour les cartes de 12 Go et moins en Series X
 if ($c.console -eq 'series-x' -and $hw.vramMo -gt 0 -and $hw.vramMo -le 12500) { $args_ += @('--stream-budget', [string][math]::Max(2000, [int]($hw.vramMo / 4))) }
@@ -576,11 +665,15 @@ $report.Clear()
 Say "=== LarpMH adaptatif - $(Get-Date -Format 'yyyy-MM-dd HH:mm') ===" 'Cyan'
 Say ("PC : {0} ({1} Mo, pilote {2}) ; {3} ({4} coeurs, {5} fils{6}) ; {7} Go de RAM ; ecran {8}x{9}" -f $hw.carte, $hw.vramMo, $hw.pilote, $hw.cpu, $hw.coeurs, $hw.fils, $(if ($hybride) { ', coeurs rapides et lents' } else { '' }), $hw.ramGo, $hw.ecranL, $hw.ecranH)
 Say ("Puissance estimee : {0} (RTX 5080 = 100){1} ; famille {2}" -f $score, $(if ($connue) { '' } else { ', carte inconnue de la table : estimation prudente' }), $famille)
-if ($famille -in 'amd', 'intel', 'autre') { Say 'ATTENTION : ce build est fait et teste pour NVIDIA. Sur AMD ou Intel il peut avoir des defauts d''image : demande la version AMD a celui qui te l''a donne.' 'Yellow' }
+if ($famille -eq 'amd' -and $sansRT) { Say ('ATTENTION : carte AMD sans ray tracing materiel ({0}) : larp refuse de lancer le jeu sur cette carte (il lui faut une RX 6000 ou plus recente).' -f $genAmd) 'Yellow' }
+elseif ($buildAmd) { Say ('Carte AMD {0} : build AMD de Nuance (larp 4.6 AMD, profil Best Balance) ; reglage {1}.' -f $genAmd, $(if ($mesureeAmd) { 'mesure sur cette carte' } else { 'estime pour cette carte (mesure seulement sur RX 7900 XTX)' })) 'Green' }
+elseif ($famille -eq 'amd') { Say ('Carte AMD {0} : FSR pour l''image et la generation d''images. Ce build de larp n''a pas encore ete verifie sur une vraie Radeon : defauts d''image possibles.' -f $genAmd) 'Yellow' }
+elseif ($famille -in 'intel', 'autre') { Say 'ATTENTION : ce build est fait et teste pour NVIDIA. Sur Intel il peut avoir des defauts d''image.' 'Yellow' }
 if ($famille -eq 'gtx') { Say 'ATTENTION : carte sans ray tracing materiel (GTX ou plus ancienne) : le jeu risque de ne pas tourner.' 'Yellow' }
+if ($integreeSeule) { Say 'ATTENTION : seule une carte graphique integree au processeur a ete trouvee : le jeu risque de ne pas tourner.' 'Yellow' }
 Say "Derniere partie : $decision"
-Say ("Attente des pipelines : {0} ms ; distance d'affichage : {1}{2}" -f $etat.attente, $want["untested|$cleDistance"], $(if ($distAuto) { ' (ajustee si le processeur limite)' } else { ' (reglage automatique coupe)' }))
-Say ("Cran {0} sur 7 (depart {1}, plafond {2}) : {3}, image envoyee en {4}, generation d'images {5} {6}, textures {7}, modele DLSS {8}, limite 30 images/s" -f $niveau, $depart, $etat.plafond, $nomsCrans[$niveau], $want['picture|resolution'], $fgGen, $fgX, $textures, $(if ($preset) { $preset } else { '-' })) 'Green'
+Say ("Attente des pipelines : {0} ms ; distance d'affichage : {1}{2}" -f $(if ($buildAmd) { 7 } else { $etat.attente }), $want["untested|$cleDistance"], $(if ($distAuto) { ' (ajustee si le processeur limite)' } else { ' (reglage automatique coupe)' }))
+Say ("Cran {0} sur 7 (depart {1}, plafond {2}) : {3}, image envoyee en {4}, generation d'images {5} {6}, textures {7}, modele DLSS {8}, limite {9} images/s" -f $niveau, $depart, $etat.plafond, $nomsCrans[$niveau], $want['picture|resolution'], $fgGen, $fgX, $textures, $(if ($preset) { $preset } else { '-' }), $limite) 'Green'
 foreach ($m in $manuels) { Say "  garde tel quel (change par toi) : $m" }
 for ($i = 0; $i -lt $crans.Count; $i++) { Say ("  cran {0} : cout estime {1:N1} ms {2}" -f $nomsCrans[$i], (Cout $i), $(if ($i -eq $niveau) { '<- maintenant' } elseif ($i -gt $etat.plafond) { '(au-dessus du plafond)' } else { '' })) }
 if (@($etat.historique).Count) { Say 'Historique :'; @($etat.historique) | Select-Object -Last 8 | ForEach-Object { Say "  $_" } }
@@ -604,9 +697,10 @@ $log = Join-Path $logs 'play.log'
 if (Test-Path -LiteralPath $log) { $arch = Join-Path $logs 'archive'; New-Item -ItemType Directory -Force $arch | Out-Null; Copy-Item -LiteralPath $log (Join-Path $arch ('play-' + (Get-Item -LiteralPath $log).LastWriteTime.ToString('yyyyMMdd-HHmmss') + '.log')) -Force }
 Set-Location $here
 $full = @('run', "`"$title`"", '--execute') + $args_ + @('--')
-if (-not $Intro) { $full += '-skipToIIS' }
+if (-not $Intro -and -not $buildAmd) { $full += '-skipToIIS' }   # build AMD : comme Best Balance (LARP_SKIP_BINK, pas de -skipToIIS)
+if ($buildAmd) { $env:LARP_GAME_DIR = $gameDir }
 Write-Host "jeu : $title ; journal : $log"
-$p = Start-Process -FilePath (Join-Path $bin 'larp.exe') -ArgumentList $full -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+$p = Start-Process -FilePath (Join-Path $binLarp 'larp.exe') -ArgumentList $full -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 $null = $p.Handle
 $p.WaitForExit()
 Get-Content "$log.err" | Add-Content $log

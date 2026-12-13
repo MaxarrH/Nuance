@@ -35,7 +35,9 @@ function Find-Runtime([string]$sub, [string]$marker) {
     return $null
 }
 $dl = Find-Runtime 'dlss' 'nvngx_dlss.dll'; if ($dl) { $env:LARP_DLSS_PATH = $dl }
-$fs = Find-Runtime 'fsr' 'amd_fidelityfx_loader_dx12.dll'; if ($fs) { $env:LARP_FSR_PATH = $fs }
+# FSR d'AMD : dossier fsr (LarpCity, VODKA) ou fidelityfx (certains builds AMD). Sans lui, un larp regle sur FSR
+# n'a plus d'upscaler PC et le monde reste noir (vu le 12/12 sur RX 7900 XTX : "FSR not there: LARP_FSR_PATH unset").
+$fs = Find-Runtime 'fsr' 'amd_fidelityfx_loader_dx12.dll'; if (-not $fs) { $fs = Find-Runtime 'fidelityfx' 'amd_fidelityfx_loader_dx12.dll' }; if ($fs) { $env:LARP_FSR_PATH = $fs }
 $sl = Find-Runtime 'streamline' 'sl.interposer.dll'; if ($sl) { $env:LARP_STREAMLINE_DIR = $sl }
 
 $args_ = @('run', "`"$title`"", '--execute')

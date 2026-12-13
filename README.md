@@ -26,7 +26,7 @@ Les images générées rendent le mouvement plus fluide. La réactivité à la m
 ## Installer
 
 1. Télécharge `Nuance.zip` dans les [versions](https://github.com/MaxarrH/Nuance/releases/latest) et extrais-le où tu veux (un SSD de préférence).
-2. Lance `Nuance.exe`, puis suis les étapes : dossier du jeu (ta propre copie de la version Xbox Series), sauvegardes (facultatif), réglage NVIDIA, fichiers NVIDIA.
+2. Lance `Nuance.exe`, puis suis les étapes : dossier du jeu (ta propre copie de la version Xbox Series), sauvegardes (facultatif), réglage NVIDIA, fichiers NVIDIA (ces deux dernières étapes ne concernent pas les cartes AMD).
 3. La toute première partie prépare les shaders : 10 à 30 minutes, une seule fois.
 
 Les fichiers NVIDIA téléchargés à l'installation, comme le fait VODKA :
@@ -47,8 +47,8 @@ Chaque fichier est vérifié par son empreinte SHA-256 avant d'être utilisé. P
   - si c'est le processeur qui limitait, il peut réduire un peu la distance d'affichage (case à décocher si tu préfères toute la distance) ;
   - il ajuste l'attente des pipelines (2 à 5 ms) selon les objets que le jeu a dû sauter ;
   - il ne monte jamais tout seul, sauf si tu l'autorises.
-- **Il adapte la génération d'images** : DLSS 3x sur RTX 50, DLSS 2x sur RTX 40, FSR 2x sinon. Sur RTX 20/30, si MFG-Unlocker est déjà sur le PC, une case permet d'utiliser la génération DLSS (coupée par défaut, et coupée toute seule après une erreur DLSS).
-- **Il reprend un larp déjà utilisé** : shaders déjà préparés (copiés, ou partagés s'il manque de place), sauvegardes et dossier du jeu. L'ancien dossier n'est jamais modifié.
+- **Il adapte la génération d'images** : DLSS 3x sur RTX 50, DLSS 2x sur RTX 40, FSR 2x sinon (dont toutes les cartes AMD). Sur RTX 20/30, si MFG-Unlocker est déjà sur le PC, une case permet d'utiliser la génération DLSS (coupée par défaut, et coupée toute seule après une erreur DLSS).
+- **Il reprend un larp déjà utilisé** : shaders déjà préparés (copiés, ou partagés s'il manque de place), sauvegardes et dossier du jeu. L'ancien dossier n'est jamais modifié. Sur une Radeon, il propose d'abord le dernier dossier larp AMD 4.6 joué, dont les shaders vont avec le build AMD.
 - **Il importe des sauvegardes** d'un autre larp (ou d'un dossier `saves`) : les tiennes sont d'abord mises de côté dans `sauvegardes-gardees`, rien n'est effacé, et le dossier d'origine n'est pas modifié.
 - **Il peut lancer un autre larp ou VODKA** tel quel, avec ses propres réglages ; ou les régler à sa façon si tu le demandes (une copie de leurs réglages est gardée).
 - **Il se met à jour tout seul** depuis ce dépôt : il prévient, et n'installe rien sans un clic.
@@ -70,7 +70,11 @@ Pour couper la recherche de mises à jour : crée un fichier vide `pas-de-mise-a
 |---|---|
 | NVIDIA RTX 5080 | mesuré dans le jeu |
 | Autres NVIDIA RTX 20/30/40/50 | estimé, avec une marge de sécurité, puis corrigé après les parties |
-| AMD, Intel | démarre ; des défauts d'image sont possibles (build fait pour NVIDIA) |
+| AMD Radeon RX 7900 XTX | build AMD de Nuance ; réglage du profil Best Balance, mesuré dans le jeu |
+| Autres AMD Radeon RX 6000, 7000 et 9000 | build AMD de Nuance ; réglage estimé, avec une marge de sécurité, puis corrigé après les parties |
+| AMD RX 5000 et plus anciennes | sans ray tracing matériel : le jeu risque de ne pas tourner |
+| Puce graphique intégrée (Ryzen, Intel) | ignorée s'il y a une vraie carte ; seule, déconseillée |
+| Intel Arc | démarre avec le build NVIDIA ; des défauts d'image sont possibles |
 | GTX et plus anciennes | sans ray tracing matériel : le jeu risque de ne pas tourner |
 
 Windows 10 ou 11, avec .NET Framework 4.8 (déjà inclus dans Windows). Rien à installer.
@@ -81,6 +85,13 @@ Windows 10 ou 11, avec .NET Framework 4.8 (déjà inclus dans Windows). Rien à 
 - larp v1.3.0 avec les correctifs LarpMH, limite de 30 images/s, génération d'images DLSS 3x.
 - Dans la zone la plus chargée du jeu (allers-retours, 12/12) : DLSS Qualité tient 30 images/s ; Ultra Qualité oscille entre 27 et 29 ; natif descend à 25. C'est ce qui fixe le réglage recommandé.
 
+Pour les cartes AMD :
+
+- RX 7900 XTX 24 Go, AMD Ryzen 7 9700X, 32 Go de RAM, écran 2560 × 1440 à 180 Hz, Windows 11, pilote Adrenalin 26.11.2.
+- larp 4.6 AMD (profil Best Balance) : 2560 × 1440, FSR Équilibré, génération d'images FSR 2x, limite de 35 images/s, attente des pipelines 7 ms, Anti-Lag 2.
+- 12 parties d'environ 3 heures au total avec le même build hors de Nuance (12/12) : 35 images/s en médiane, et dans 93 à 98 % des tranches de 5 secondes l'image la plus lente reste sous 30 ms. Pertes de la carte graphique (`0x887A0006`, `0x887A0005`, `0x887A0004`) dans 3 parties sur 12.
+- Lancé par Nuance (12/12, essai court) : protections AMD actives, FSR chargé, shaders repris prêts, 35 images/s en médiane dans le monde, aucune erreur.
+
 ## Compiler
 
 Double-clic sur `build.cmd` : il utilise le compilateur C# de .NET Framework 4.8 inclus dans Windows. Les scripts de `scripts\` sont mis dans `Nuance.exe`, qui les réécrit dans `bin\` au démarrage.
@@ -88,6 +99,8 @@ Double-clic sur `build.cmd` : il utilise le compilateur C# de .NET Framework 4.8
 ## Code de larp
 
 `bin\larp.exe` (dans le paquet) est un build de [larp](https://github.com/larpcity/larp) v1.3.0 avec les correctifs LarpMH et les couleurs Nuance. Son code source : [MaxarrH/LarpMH, branche `larpmh/nuance`](https://github.com/MaxarrH/LarpMH/tree/larpmh/nuance). `bin\larp-officiel-v1.3.0.exe` est l'exe officiel de LarpCity, sans modification.
+
+`bin\amd\larp.exe` (dans le paquet, utilisé seulement sur une carte AMD Radeon RX 6000 ou plus récente) est un build de larp 4.6 AMD avec les correctifs du profil Best Balance. Son code source : [MaxarrH/Nuance, branche `larp-amd-46`](https://github.com/MaxarrH/Nuance/tree/larp-amd-46) (GPL-3). Il est accompagné de ses propres `fsr`, `D3D12`, `shader-replace` et `bindings.ini`. Sur NVIDIA, il n'est jamais utilisé.
 
 ## Licence
 
