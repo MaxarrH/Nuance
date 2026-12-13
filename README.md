@@ -1,5 +1,7 @@
 # Nuance
 
+**Français** · [English](README.en.md)
+
 **Nuance** est un lanceur pour GTA VI (version Xbox Series) sur PC avec [larp](https://github.com/larpcity/larp), la couche de compatibilité. Il regarde ton PC, choisit des réglages **sûrs** pour lui, puis les ajuste après chaque partie.
 
 <p align="center"><b>⚡ 90 images/s à l'écran avec DLSS ⚡</b><br>
