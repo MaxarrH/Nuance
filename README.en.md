@@ -50,15 +50,20 @@ Nuance's package contains **neither the game, nor VODKA, nor any NVIDIA or Micro
   - at launch: the output resolution, the DLSS model (L on RTX 40/50, K on RTX 20/30) and the console (Series X or S);
   - frame generation and Reflex stay VODKA's own; on RTX 40/50, never MFG-Unlocker;
   - a copy of its original settings is kept, and "Give back its settings" puts it back.
-- **It adjusts after each session** (at least 3 minutes in the world): it goes one step down if 30 fps did not hold and the card was maxed out, may lower the view distance a bit if the processor is the limit, and never goes up by itself unless you allow it.
+- **It adjusts after each session** (at least 3 minutes in the world): it goes one step down if 30 fps did not hold and the card was maxed out (with VODKA, which does not report the card's load: once only, to try), may lower the view distance a bit if the processor is the limit, and never goes up by itself unless you allow it.
+- **It checks your PC** (read only) and says so in an amber box when something is wrong:
+  - **virtual memory** too small for the game (about 26 GB, 18 on Series S, plus the card's memory): a click offers to fix it, after you agree (see Safety);
+  - **Resizable BAR** off (NVIDIA cards): the game's streaming budget goes one notch lower; turning it on is done in the BIOS, by you;
+  - **NVIDIA driver shader cache** too big for your RAM: a click offers to set it aside (renamed to `.old`).
+- **It cleans up leftovers** (**More ▾ → Clean up leftovers…**): the NVIDIA driver caches your engine no longer uses (leftovers of old builds), with the list and the size; nothing is deleted without your "Yes".
 - **It imports saves** from another folder: yours are put aside first, nothing is deleted.
 - **It updates itself** from this repository: it tells you, and installs nothing without a click.
 
 ## Safety
 
-- Nuance **never touches Windows**, the BIOS or the drivers.
+- Nuance **never touches the BIOS or the drivers**. In Windows, one thing only, and **only if you click and agree**: setting the page file back to "system managed" when the virtual memory is too small for the game (Windows asks for permission, your previous settings are kept and **More ▾ → Page file: put back as before** restores them).
 - It only launches `vodka.exe`, **never `vodka-launcher.exe`** (its "PC Setup" page changes Windows).
-- It writes into its own folder, into VODKA's `settings.ini` when it tunes it (copy kept), and into VODKA's folder only the official files you accepted.
+- It writes into its own folder, into VODKA's `settings.ini` when it tunes it (copy kept), and into VODKA's folder only the official files you accepted. In the NVIDIA driver cache, it sets aside or deletes nothing without your agreement.
 - Nuance's updates come only from this repository (`github.com`), over HTTPS, with a checked **SHA-256** fingerprint. The previous version is kept (`Nuance.old.exe`).
 
 To turn off the update check: create an empty `pas-de-mise-a-jour.txt` file next to `Nuance.exe`.

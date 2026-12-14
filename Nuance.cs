@@ -30,8 +30,8 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Nuance")]
 [assembly: AssemblyCompany("LarpMH")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later (larp / LarpMH)")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyFileVersion("1.3.1.0")]
 
 namespace Nuance
 {
@@ -56,6 +56,7 @@ namespace Nuance
         readonly string Here, Bin, Adapt, Ps;
         Dictionary<string, object> Inf;
         string HwArgs = "";
+        bool EssaiVerifs;
         string MfgFound;   // un MFGUnlocker.dll déjà sur le PC (VODKA...), cherché en arrière-plan sur RTX 20/30
         string Ext;   // autre larp à lancer tel quel (null = Nuance intégré) ; gardé dans larp-choisi.txt
         // Réglé par Nuance (au choix du joueur) : drapeau adaptatif\autres\<id>.regle, suivi <id>.json (dans le dossier de Nuance)
@@ -184,6 +185,8 @@ namespace Nuance
             { "Autres actions", "Other actions" },
             { "Raccourci sur le Bureau", "Desktop shortcut" },
             { "Tout remettre à zéro…", "Reset everything…" },
+            { "Fichier d'échange : remettre comme avant…", "Page file: put back as before…" },
+            { "Nettoyer les restes…", "Clean up leftovers…" },
             { "JOUER  ▶", "PLAY  ▶" },
             { "Analyse de ton PC…", "Checking your PC…" },
             { "Carte graphique · processeur · mémoire · écran", "Graphics card · processor · memory · screen" },
@@ -247,9 +250,12 @@ namespace Nuance
                 if (args[i] == "--test-runtimes") TestRuntimes = args[i + 1];   // "<dossier VODKA>|<nvidia oui/non>|<rapport>" : télécharge ce qui manque, puis quitte
                 if (args[i] == "--test-runtimes-source") RtOverride = args[i + 1];   // essai : autre adresse pour les téléchargements (fausse adresse, serveur local)
                 if (args[i] == "--test-lancement") TestLancement = args[i + 1];   // écrit la ligne de lancement de l'autre larp/VODKA, essayée avec -Montrer, puis quitte
+                if (args[i] == "--essai-verifs") EssaiVerifs = true;
+                if (args[i] == "--essai-echange") EssaiEchange = true;   // le réglage du fichier d'échange montre ce qu'il ferait, sans rien changer   // affiche les avertissements du PC (Resizable BAR coupé, mémoire virtuelle petite, gros cache du pilote)
             }
             Builtin = File.Exists(Path.Combine(Bin, "larp.exe")) || File.Exists(Path.Combine(Bin, @"amd\larp.exe"));
             HwArgs = ReadHwArgs();
+            if (EssaiVerifs) HwArgs = Regex.Replace(HwArgs, @" -CommitGo \d+", "") + " -CommitGo 30 -Rebar non";
             try
             {
                 string lc = Path.Combine(Here, "larp-choisi.txt");
@@ -935,6 +941,7 @@ namespace Nuance
         // ------------------------------------------------------------ affichage
         // memes = true (changement de langue) : réaffiche la dernière lecture, sans relancer adaptatif.ps1
         string LastJson, LastExtJson;
+        List<string> CacheFiles;   // fichiers du cache de shaders du pilote NVIDIA écrits par la dernière partie, s'ils sont trop gros
         async Task Refresh(bool memes = false)
         {
             Loading = true;
@@ -959,14 +966,53 @@ namespace Nuance
             string cpu = Regex.Replace(Regex.Replace(S(p["cpu"]), @"\(R\)|\(TM\)|CPU|Processor|\d+-Core|@.*$", ""), @"\s+", " ").Trim();
             Tb("PcCpu").Text = cpu + " · " + I(p["coeurs"]) + L(" cœurs", " cores");
             Tb("PcRam").Text = I(p["ramGo"]) + L(" Go", " GB");
-            // Mémoire virtuelle trop petite pour ce jeu : un simple avertissement (Nuance ne touche pas au fichier d'échange)
+            // Avertissements du PC (lecture seule) dans un encadré orange sous « Ton PC » ; le détail est dans l'infobulle
+            var alerts = new List<string>(); var tips = new List<string>(); var acts = new List<Func<Task>>(); CacheFiles = null;
+            var box = E<Border>("PcAlert");
+            // Mémoire virtuelle trop petite pour ce jeu (Nuance ne touche pas au fichier d'échange)
             if (Inf.ContainsKey("alerteMemoire") && B(Inf["alerteMemoire"]))
             {
                 int cg = Inf.ContainsKey("memoireVirtuelle") ? I(Inf["memoireVirtuelle"]) : 0;
-                Tb("PcRam").Text += L("  ·  ⚠ mémoire virtuelle " + cg + " Go", "  ·  ⚠ virtual memory " + cg + " GB");
-                Tb("PcRam").ToolTip = L("La mémoire virtuelle de Windows (RAM + fichier d'échange) est petite pour ce jeu : il peut planter par manque de mémoire.\nConseil : dans Windows, laisse le fichier d'échange « géré par le système » et ferme les programmes lourds. Nuance ne change rien lui-même.",
-                    "Windows' virtual memory (RAM + page file) is small for this game: it may crash for lack of memory.\nTip: in Windows, keep the page file \"system managed\" and close heavy programs. Nuance changes nothing by itself.");
+                int need = Inf.ContainsKey("memoireConseillee") ? I(Inf["memoireConseillee"]) : 0;
+                int page = Math.Max(0, need - I(p["ramGo"]));
+                alerts.Add(L("⚠ Mémoire virtuelle : " + cg + " Go, le jeu en demande environ " + need + ". Clique pour la régler.", "⚠ Virtual memory: " + cg + " GB, the game asks about " + need + ". Click to fix it."));
+                int libre = Inf.ContainsKey("disqueSystemeLibreGo") ? I(Inf["disqueSystemeLibreGo"]) : -1;
+                bool auto = Inf.ContainsKey("echangeAuto") && Inf["echangeAuto"] is bool && (bool)Inf["echangeAuto"];
+                acts.Add(() => FixPageFile(need - cg, libre, auto));
+                tips.Add(L("Mémoire virtuelle de Windows (RAM + fichier d'échange) : " + cg + " Go. Ce jeu en demande environ " + need + " Go (sa part, plus la mémoire de ta carte graphique). Il peut planter par manque de mémoire, souvent au chargement.\nConseil : fichier d'échange « géré par le système », ou d'au moins " + page + " Go (" + page * 1024 + " Mo), et ferme les programmes lourds. Un clic : Nuance le règle pour toi, après ton accord.",
+                    "Windows' virtual memory (RAM + page file): " + cg + " GB. This game asks about " + need + " GB (its own share, plus your graphics card's memory). It may crash for lack of memory, often while loading.\nTip: a \"system managed\" page file, or one of at least " + page + " GB (" + page * 1024 + " MB), and close heavy programs. A click: Nuance sets it for you, after you agree."));
             }
+            // Resizable BAR coupé (NVIDIA, lu par nvidia-smi) : Nuance baisse d'un cran le budget de streaming
+            if (p.ContainsKey("rebar") && p["rebar"] is bool && !(bool)p["rebar"])
+            {
+                alerts.Add(L("⚠ Resizable BAR coupé : streaming un cran plus bas.", "⚠ Resizable BAR off: streaming one notch lower.")); acts.Add(null);
+                tips.Add(L("Resizable BAR est coupé : le processeur ne voit qu'une petite fenêtre de la mémoire de la carte. Nuance baisse donc d'un cran le budget de streaming du jeu (moins de saccades et de manques de mémoire).\nPour l'activer : dans le BIOS de la carte mère, « Above 4G Decoding » et « Re-Size BAR » sur Enabled (Windows installé en mode UEFI). Nuance ne touche jamais au BIOS : c'est à toi de le faire, si tu veux.",
+                    "Resizable BAR is off: the processor only sees a small window of the card's memory. So Nuance lowers the game's streaming budget one notch (fewer stutters and memory shortages).\nTo turn it on: in the motherboard's BIOS, \"Above 4G Decoding\" and \"Re-Size BAR\" to Enabled (Windows installed in UEFI mode). Nuance never touches the BIOS: it is up to you, if you want."));
+            }
+            // Cache de shaders du pilote NVIDIA trop gros pour cette RAM : le pilote l'ouvre en entier à chaque lancement
+            if (Inf.ContainsKey("cachePilote") && Inf["cachePilote"] is Dictionary<string, object>)
+            {
+                var cp = D(Inf["cachePilote"]);
+                var fs = cp.ContainsKey("fichiers") && cp["fichiers"] is object[] ? ((object[])cp["fichiers"]).Select(x => S(x)).Where(x => x != "").ToList() : new List<string>();
+                if (fs.Count > 0)
+                {
+                    string go = Convert.ToDouble(cp["go"]).ToString("0.#", En ? System.Globalization.CultureInfo.InvariantCulture : System.Globalization.CultureInfo.CurrentCulture);
+                    int seuil = I(cp["seuil"]);
+                    CacheFiles = fs; acts.Add(SetCacheAside);
+                    alerts.Add(L("⚠ Cache du pilote NVIDIA : " + go + " Go. Clique pour le mettre de côté.", "⚠ NVIDIA driver cache: " + go + " GB. Click to set it aside."));
+                    tips.Add(L("Le cache de shaders du pilote NVIDIA écrit par le jeu fait " + go + " Go (au-delà de " + seuil + " Go pour ta RAM). Le pilote l'ouvre en entier à chaque lancement, ce qui prend de la mémoire.\nUn clic le met de côté, après ton accord : Nuance le renomme en .old (rien n'est supprimé) et le pilote en refait un neuf. Le lancement suivant peut être un peu plus long.",
+                        "The NVIDIA driver's shader cache written by the game is " + go + " GB (over " + seuil + " GB for your RAM). The driver opens all of it at every launch, which takes memory.\nA click sets it aside, after you agree: Nuance renames it to .old (nothing is deleted) and the driver makes a new one. The next launch may take a little longer."));
+                }
+            }
+            var list = E<StackPanel>("PcAlertList"); list.Children.Clear();
+            for (int k = 0; k < alerts.Count; k++)
+            {
+                var t = new TextBlock { Text = alerts[k], FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Hex("#F3C26B"), Margin = new Thickness(0, k == 0 ? 0 : 4, 0, 0), ToolTip = tips[k] };
+                var act = acts[k];
+                if (act != null) { t.Cursor = Cursors.Hand; t.TextDecorations = TextDecorations.Underline; t.MouseLeftButtonUp += async (o, e) => { if (!Loading && Game == null) await act(); }; }
+                list.Children.Add(t);
+            }
+            box.Visibility = alerts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             Tb("PcScreen").Text = I(p["ecranL"]) + " × " + I(p["ecranH"]) + (I(p["hz"]) > 0 ? " · " + I(p["hz"]) + " Hz" : "");
             string disk = S(p["disque"]);
             Tb("PcDisk").Text = disk.Contains("SSD") ? disk + " ✓" : disk.Contains("HDD") ? L("Disque dur : lent pour ce jeu", "Hard drive: slow for this game") : (S(Inf["dossierJeu"]) != "" ? L("inconnu", "unknown") : L("choisis d'abord le dossier du jeu", "choose the game folder first"));
@@ -1809,6 +1855,180 @@ namespace Nuance
 
         // Ligne de commande pour lancer l'autre larp ou VODKA (réglé par Nuance : valeur sûre écrite juste avant, et pour VODKA
         // sa résolution de sortie, son modèle DLSS et la console de Nuance)
+        // ------------------------------------------------------------ fichier d'échange de Windows (seulement après accord)
+        // Le seul réglage de Windows que Nuance peut changer, et seulement quand le joueur le demande : le fichier d'échange
+        // remis « géré par le système » (le réglage d'origine de Windows). Les anciennes valeurs sont gardées
+        // (adaptatif\fichier-echange-avant.json) et « Plus ▾ → Fichier d'échange : remettre comme avant » les remet.
+        string PageBackup { get { return Path.Combine(Here, @"adaptatif\fichier-echange-avant.json"); } }
+        bool EssaiEchange;   // --essai-echange : le script montre ce qu'il ferait (-WhatIf), sans droits d'administrateur
+
+        async Task<string> RunPageScript(string action)
+        {
+            string res = Path.Combine(Path.GetTempPath(), "nuance-echange-" + Guid.NewGuid().ToString("N") + ".txt");
+            string bak = EssaiEchange ? Path.Combine(Path.GetTempPath(), "nuance-echange-essai.json") : PageBackup;
+            Directory.CreateDirectory(Path.GetDirectoryName(PageBackup));
+            var psi = new ProcessStartInfo(Ps, "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(Bin, "echange.ps1") + "\" -Action " + action + " -Sauvegarde \"" + bak + "\" -Resultat \"" + res + "\"" + (EssaiEchange ? " -Essai" : ""));
+            psi.UseShellExecute = true; psi.WindowStyle = ProcessWindowStyle.Hidden;
+            if (!EssaiEchange) psi.Verb = "runas";   // Windows demande la permission (droits d'administrateur)
+            Process pr;
+            try { pr = Process.Start(psi); }
+            catch (System.ComponentModel.Win32Exception) { return null; }   // permission refusée : rien n'a changé
+            await Task.Run(() => pr.WaitForExit());
+            try { string t = File.ReadAllText(res).Trim(); File.Delete(res); return t; } catch { return L("erreur : pas de résultat", "error: no result"); }
+        }
+
+        async Task FixPageFile(int manqueGo, int libreGo, bool dejaAuto)
+        {
+            if (Game != null || Process.GetProcessesByName("larp").Length > 0 || Process.GetProcessesByName("vodka").Length > 0) { Tell(L("Ferme d'abord le jeu.", "Close the game first.")); return; }
+            if (libreGo >= 0 && libreGo < manqueGo + 5)
+            {
+                Tell(L("Le disque de Windows n'a que " + libreGo + " Go de libre : le fichier d'échange ne peut pas grandir assez. Libère au moins " + (manqueGo + 5 - libreGo) + " Go sur ce disque, puis reviens ici.",
+                    "Windows' drive only has " + libreGo + " GB free: the page file cannot grow enough. Free at least " + (manqueGo + 5 - libreGo) + " GB on that drive, then come back here."), MessageBoxImage.Warning);
+                return;
+            }
+            if (dejaAuto) { Tell(L("Le fichier d'échange est déjà « géré par le système » : Windows l'agrandit tout seul. Redémarre le PC si tu viens de le changer.", "The page file is already \"system managed\": Windows grows it by itself. Restart the PC if you just changed it.")); return; }
+            if (!Ask(L("Régler la mémoire virtuelle pour toi ?\n\nNuance va remettre le fichier d'échange de Windows « géré par le système » : c'est le réglage d'origine de Windows, qui l'agrandit tout seul quand un jeu en a besoin (il en manque environ " + manqueGo + " Go).\n\n• Windows va te demander la permission (droits d'administrateur).\n• Tes réglages actuels sont gardés : « Plus ▾ → Fichier d'échange : remettre comme avant » les remet.\n• Il faut redémarrer le PC pour que ça s'applique.\n\nNuance ne change rien d'autre dans Windows.",
+                "Fix the virtual memory for you?\n\nNuance will set Windows' page file back to \"system managed\": Windows' original setting, which grows it by itself when a game needs it (about " + manqueGo + " GB are missing).\n\n• Windows will ask for permission (administrator rights).\n• Your current settings are kept: \"More ▾ → Page file: put back as before\" restores them.\n• The PC must be restarted for it to apply.\n\nNuance changes nothing else in Windows."))) return;
+            string r = await RunPageScript("regler");
+            if (r == null) { Tell(L("Annulé : Windows n'a pas eu la permission. Rien n'a changé.", "Cancelled: Windows did not get permission. Nothing changed.")); return; }
+            if (r.StartsWith("ok"))
+                Tell(L("C'est fait ✓ Le fichier d'échange est « géré par le système ».\nRedémarre ton PC pour que ça s'applique.", "Done ✓ The page file is \"system managed\".\nRestart your PC for it to apply.") + (EssaiEchange ? "\n\n[essai]\n" + r : ""));
+            else Tell(L("Ça n'a pas marché, rien n'a changé :\n\n", "It did not work, nothing changed:\n\n") + r, MessageBoxImage.Warning);
+            E<Button>("BtnPageRestore").Visibility = File.Exists(PageBackup) ? Visibility.Visible : Visibility.Collapsed;
+            await Refresh();
+        }
+
+        async Task RestorePageFile()
+        {
+            if (!File.Exists(PageBackup)) return;
+            if (!Ask(L("Remettre le fichier d'échange de Windows comme avant que Nuance le règle ?\n\nWindows va demander la permission, puis il faudra redémarrer le PC.",
+                "Put Windows' page file back as it was before Nuance set it?\n\nWindows will ask for permission, then the PC must be restarted."))) return;
+            string r = await RunPageScript("remettre");
+            if (r == null) { Tell(L("Annulé : Windows n'a pas eu la permission. Rien n'a changé.", "Cancelled: Windows did not get permission. Nothing changed.")); return; }
+            if (r.StartsWith("ok")) Tell(L("C'est fait ✓ Ancien réglage remis. Redémarre ton PC pour que ça s'applique.", "Done ✓ Previous setting restored. Restart your PC for it to apply.") + (EssaiEchange ? "\n\n[essai]\n" + r : ""));
+            else Tell(L("Ça n'a pas marché, rien n'a changé :\n\n", "It did not work, nothing changed:\n\n") + r, MessageBoxImage.Warning);
+            E<Button>("BtnPageRestore").Visibility = File.Exists(PageBackup) ? Visibility.Visible : Visibility.Collapsed;
+            await Refresh();
+        }
+
+        // ------------------------------------------------------------ nettoyage des restes (après accord)
+        // Seulement des caches que le pilote NVIDIA refait tout seul (%LOCALAPPDATA%\NVIDIA\DXCache) :
+        //  - ceux écrits AVANT la première partie du moteur choisi (VODKA ou larp), d'après ses journaux, et vieux d'au moins
+        //    1 jour : ce moteur ne les utilise pas (restes d'anciens builds, ou d'autres jeux, qui les referaient au besoin) ;
+        //  - ceux déjà mis de côté par Nuance (.old).
+        // Jamais de sauvegarde, de réglage, de jeu ni de moteur. Rien n'est effacé sans la liste et un « Oui ».
+        static readonly Regex LogStamp = new Regex(@"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z");
+        static DateTime? FirstSession(IEnumerable<string> logDirs)
+        {
+            DateTime? first = null;
+            foreach (var d in logDirs.Where(Directory.Exists))
+            {
+                var files = new List<FileInfo>();
+                try { files.AddRange(new DirectoryInfo(d).GetFiles("*.log")); } catch { }
+                try { string a = Path.Combine(d, "archive"); if (Directory.Exists(a)) files.AddRange(new DirectoryInfo(a).GetFiles("*.log")); } catch { }
+                foreach (var f in files.OrderBy(x => x.LastWriteTime).Take(3))
+                {
+                    try
+                    {
+                        using (var r = new StreamReader(f.FullName))
+                            for (int n = 0; n < 400; n++)
+                            {
+                                string l = r.ReadLine(); if (l == null) break;
+                                var m = LogStamp.Match(l);
+                                if (!m.Success) continue;
+                                var t = DateTime.SpecifyKind(DateTime.ParseExact(m.Groups[1].Value, "yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture), DateTimeKind.Utc).ToLocalTime();
+                                if (first == null || t < first) first = t;
+                                break;
+                            }
+                    }
+                    catch { }
+                }
+            }
+            return first;
+        }
+
+        string DxCacheDir()
+        {
+            string lad = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            if (string.IsNullOrEmpty(lad)) lad = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(lad, @"NVIDIA\DXCache");
+        }
+
+        async Task CleanupClick()
+        {
+            if (Game != null || Process.GetProcessesByName("larp").Length > 0 || Process.GetProcessesByName("vodka").Length > 0) { Tell(L("Ferme d'abord le jeu.", "Close the game first.")); return; }
+            string dir = DxCacheDir();
+            var logDirs = new List<string>();
+            if (Ext != null) logDirs.Add(Path.Combine(Ext, "logs"));
+            if (Builtin) logDirs.Add(Path.Combine(Here, "logs"));
+            var res = await Task.Run(() =>
+            {
+                var oldOnes = new List<FileInfo>(); var unused = new List<FileInfo>(); DateTime? first = FirstSession(logDirs);
+                if (Directory.Exists(dir))
+                {
+                    foreach (var f in new DirectoryInfo(dir).GetFiles())
+                    {
+                        if (f.Name.EndsWith(".old", StringComparison.OrdinalIgnoreCase)) oldOnes.Add(f);
+                        else if (first != null && f.LastWriteTime < first.Value.AddMinutes(-10) && f.LastWriteTime < DateTime.Now.AddDays(-1)) unused.Add(f);
+                    }
+                }
+                return Tuple.Create(oldOnes, unused, first);
+            });
+            Func<IEnumerable<FileInfo>, double> go = l => l.Sum(f => (double)f.Length) / (1024.0 * 1024 * 1024);
+            Func<double, string> fmt = v => v.ToString("0.#", En ? System.Globalization.CultureInfo.InvariantCulture : System.Globalization.CultureInfo.CurrentCulture);
+            var all = res.Item1.Concat(res.Item2).ToList();
+            if (all.Count == 0)
+            {
+                Tell(res.Item3 == null && Directory.Exists(dir)
+                    ? L("Rien à nettoyer pour l'instant : Nuance n'a pas encore de partie du moteur pour savoir quels caches il utilise.", "Nothing to clean up yet: Nuance has no game session of the engine yet to know which caches it uses.")
+                    : L("Rien à nettoyer ✓", "Nothing to clean up ✓"));
+                return;
+            }
+            string eng = Ext != null ? Path.GetFileName(Ext) : "larp";
+            var sb = new StringBuilder(L("Nuance a trouvé des caches de shaders du pilote NVIDIA à supprimer (" + fmt(go(all)) + " Go) :\n\n", "Nuance found NVIDIA driver shader caches to delete (" + fmt(go(all)) + " GB):\n\n"));
+            if (res.Item2.Count > 0) sb.Append(L("• " + res.Item2.Count + " fichier(s), " + fmt(go(res.Item2)) + " Go : plus utilisés depuis le " + res.Item2.Max(f => f.LastWriteTime).ToString("dd/MM") + ", avant ta première partie avec " + eng + " (le " + res.Item3.Value.ToString("dd/MM") + "). Ce sont des restes d'anciens builds, ou d'autres jeux, qui les referaient tout seuls.\n",
+                "• " + res.Item2.Count + " file(s), " + fmt(go(res.Item2)) + " GB: not used since " + res.Item2.Max(f => f.LastWriteTime).ToString("MM/dd") + ", before your first session with " + eng + " (" + res.Item3.Value.ToString("MM/dd") + "). Leftovers of old builds, or of other games, which would make them again by themselves.\n"));
+            if (res.Item1.Count > 0) sb.Append(L("• " + res.Item1.Count + " fichier(s), " + fmt(go(res.Item1)) + " Go : déjà mis de côté par Nuance (.old).\n", "• " + res.Item1.Count + " file(s), " + fmt(go(res.Item1)) + " GB: already set aside by Nuance (.old).\n"));
+            sb.Append(L("\nIls seront supprimés pour de bon (le pilote refait ce qu'il lui faut). Tes sauvegardes, tes réglages, le jeu et " + eng + " ne sont pas touchés.\n\nSupprimer ?",
+                "\nThey will be deleted for good (the driver makes again what it needs). Your saves, your settings, the game and " + eng + " are not touched.\n\nDelete?"));
+            if (!Ask(sb.ToString())) return;
+            var done = await Task.Run(() =>
+            {
+                int n = 0, busy = 0; double freed = 0;
+                foreach (var f in all)
+                {
+                    try { if (!string.Equals(f.DirectoryName, dir, StringComparison.OrdinalIgnoreCase)) continue; long len = f.Length; f.Delete(); n++; freed += len; }
+                    catch { busy++; }
+                }
+                return Tuple.Create(n, busy, freed / (1024.0 * 1024 * 1024));
+            });
+            Tell(L(done.Item1 + " fichier(s) supprimé(s), " + fmt(done.Item3) + " Go libérés ✓" + (done.Item2 > 0 ? "\n" + done.Item2 + " en cours d'utilisation, laissé(s) en place." : ""),
+                done.Item1 + " file(s) deleted, " + fmt(done.Item3) + " GB freed ✓" + (done.Item2 > 0 ? "\n" + done.Item2 + " in use, left in place." : "")));
+        }
+
+        // Met de côté (renomme en .old) le cache de shaders du pilote NVIDIA écrit par la dernière partie, après accord.
+        // Seulement des fichiers .nvph du dossier DXCache, jeu fermé ; rien n'est supprimé.
+        async Task SetCacheAside()
+        {
+            if (CacheFiles == null || CacheFiles.Count == 0) return;
+            if (Game != null || Process.GetProcessesByName("larp").Length > 0 || Process.GetProcessesByName("vodka").Length > 0) { Tell(L("Ferme d'abord le jeu.", "Close the game first.")); return; }
+            string dir = DxCacheDir();   // le même dossier que celui lu par adaptatif.ps1
+            var ok = CacheFiles.Where(f => f.EndsWith(".nvph", StringComparison.OrdinalIgnoreCase) && string.Equals(Path.GetDirectoryName(f), dir, StringComparison.OrdinalIgnoreCase) && File.Exists(f)).ToList();
+            if (ok.Count == 0) { await Refresh(); return; }
+            if (MessageBox.Show(Win, L("Mettre de côté le cache de shaders du pilote NVIDIA écrit par le jeu (" + ok.Count + " fichier(s)) ?\n\nNuance les renomme en .old dans " + dir + " : rien n'est supprimé, et tu peux les effacer toi-même plus tard. Le pilote en refait un neuf au prochain lancement.",
+                    "Set aside the NVIDIA driver's shader cache written by the game (" + ok.Count + " file(s))?\n\nNuance renames them to .old in " + dir + ": nothing is deleted, and you can remove them yourself later. The driver makes a new one at the next launch."),
+                    "Nuance", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            int n = 0, busy = 0;
+            foreach (var f in ok)
+            {
+                try { string dst = f + ".old"; if (File.Exists(dst)) dst = f + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".old"; File.Move(f, dst); n++; }
+                catch { busy++; }
+            }
+            Tell(L(n + " fichier(s) mis de côté (.old)." + (busy > 0 ? " " + busy + " en cours d'utilisation, laissé(s) en place." : ""),
+                n + " file(s) set aside (.old)." + (busy > 0 ? " " + busy + " in use, left in place." : "")));
+            await Refresh();
+        }
+
         async Task<string> ExtLaunchCmd()
         {
             string lp = Path.Combine(Ext, @"bin\launch.ps1"), game = GameOf(Ext), runner = RunnerOf(Ext);
@@ -1820,7 +2040,8 @@ namespace Nuance
                 Dictionary<string, object> cran = null;
                 try { cran = D(((object[])Inf["crans"])[Inf.ContainsKey("modeSur") && B(Inf["modeSur"]) ? 0 : I(Inf["niveau"])]); console = S(cran["console"]); } catch { }
                 // VODKA lit sa résolution, son modèle DLSS et sa console au lancement, pas dans settings.ini : ceux de Nuance
-                if (IsVodka(Ext)) vodkaArgs = " -Gere -Resolution " + (console == "series-s" ? "1920x1080" : S(Inf["sortie"])) + " -Famille " + S(Inf["famille"]) + (S(Inf["modele"]) != "" ? " -DlssPreset " + S(Inf["modele"]) : "");
+                if (IsVodka(Ext)) vodkaArgs = " -Gere -Resolution " + (console == "series-s" ? "1920x1080" : S(Inf["sortie"])) + " -Famille " + S(Inf["famille"]) + (S(Inf["modele"]) != "" ? " -DlssPreset " + S(Inf["modele"]) : "")
+                    + (Inf.ContainsKey("budgetStreamVodka") && I(Inf["budgetStreamVodka"]) > 0 ? " -StreamBudget " + I(Inf["budgetStreamVodka"]) : "");   // carte sans Resizable BAR
             }
             string cmd;
             if (ownLauncher)
@@ -1875,7 +2096,10 @@ namespace Nuance
             var more = E<System.Windows.Controls.Primitives.Popup>("MoreMenu"); DateTime moreClosed = DateTime.MinValue;
             more.Closed += (o, e) => moreClosed = DateTime.Now;
             E<Button>("BtnMore").Click += (o, e) => { if ((DateTime.Now - moreClosed).TotalMilliseconds > 250) more.IsOpen = !more.IsOpen; };
-            foreach (var n in new[] { "BtnShortcut", "BtnReset" }) E<Button>(n).PreviewMouseLeftButtonUp += (o, e) => more.IsOpen = false;
+            E<Button>("BtnCleanup").Click += async (o, e) => await CleanupClick();
+            foreach (var n in new[] { "BtnShortcut", "BtnReset", "BtnPageRestore", "BtnCleanup" }) E<Button>(n).PreviewMouseLeftButtonUp += (o, e) => more.IsOpen = false;
+            E<Button>("BtnPageRestore").Click += async (o, e) => await RestorePageFile();
+            E<Button>("BtnPageRestore").Visibility = File.Exists(PageBackup) ? Visibility.Visible : Visibility.Collapsed;
             E<Button>("BtnLarp").Click += async (o, e) =>
             {
                 if (Game != null) return;

@@ -140,6 +140,9 @@
           <Border x:Name="PcBadge" CornerRadius="8" Padding="10,7" Margin="0,4,0,0" Background="#17321F">
             <TextBlock x:Name="PcBadgeText" FontSize="12" TextWrapping="Wrap" Foreground="#7EE2A0"/>
           </Border>
+          <Border x:Name="PcAlert" CornerRadius="8" Padding="10,7" Margin="0,6,0,0" Background="#33270F" Visibility="Collapsed">
+            <StackPanel x:Name="PcAlertList"/>
+          </Border>
         </StackPanel>
       </Border>
 
@@ -215,6 +218,8 @@
             <Border Background="#1A1E28" BorderBrush="#2C3242" BorderThickness="1" CornerRadius="12" Padding="6" MinWidth="230">
               <StackPanel>
                 <Button x:Name="BtnShortcut" Style="{StaticResource MenuRow}" Content="Raccourci sur le Bureau"/>
+                <Button x:Name="BtnCleanup" Style="{StaticResource MenuRow}" Content="Nettoyer les restes…"/>
+                <Button x:Name="BtnPageRestore" Style="{StaticResource MenuRow}" Content="Fichier d'échange : remettre comme avant…" Visibility="Collapsed"/>
                 <Border Height="1" Background="#262B36" Margin="8,6"/>
                 <Button x:Name="BtnReset" Style="{StaticResource MenuRow}" Foreground="#FF8A8A" Content="Tout remettre à zéro…"/>
               </StackPanel>

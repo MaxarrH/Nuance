@@ -50,15 +50,20 @@ Le paquet de Nuance ne contient **ni le jeu, ni VODKA, ni aucun fichier NVIDIA o
   - au lancement : la résolution de sortie, le modèle DLSS (L sur RTX 40/50, K sur RTX 20/30) et la console (Series X ou S) ;
   - la génération d'images et Reflex restent ceux de VODKA ; sur RTX 40/50, jamais MFG-Unlocker ;
   - une copie de ses réglages d'origine est gardée, et « Rendre ses réglages » la remet.
-- **Il s'ajuste après chaque partie** (au moins 3 minutes dans le monde) : il redescend d'un cran si 30 images/s n'ont pas tenu et que la carte était au bout, peut réduire un peu la distance d'affichage si le processeur limite, et ne monte jamais tout seul sauf si tu l'autorises.
+- **Il s'ajuste après chaque partie** (au moins 3 minutes dans le monde) : il redescend d'un cran si 30 images/s n'ont pas tenu et que la carte était au bout (avec VODKA, qui ne donne pas la charge de la carte : une seule fois, pour essayer), peut réduire un peu la distance d'affichage si le processeur limite, et ne monte jamais tout seul sauf si tu l'autorises.
+- **Il vérifie ton PC** (lecture seule) et le dit dans un encadré orange s'il y a un souci :
+  - **mémoire virtuelle** trop petite pour le jeu (environ 26 Go, 18 en Series S, plus la mémoire de la carte) : un clic propose de la régler, après ton accord (voir Sécurité) ;
+  - **Resizable BAR** coupé (cartes NVIDIA) : le budget de streaming du jeu passe un cran plus bas ; l'activer se fait dans le BIOS, par toi ;
+  - **cache de shaders du pilote NVIDIA** trop gros pour ta mémoire vive : un clic propose de le mettre de côté (renommé en `.old`).
+- **Il nettoie les restes** (**Plus ▾ → Nettoyer les restes…**) : les caches du pilote NVIDIA que ton moteur n'utilise plus (restes d'anciens builds), avec la liste et la taille ; rien n'est supprimé sans ton « Oui ».
 - **Il importe des sauvegardes** d'un autre dossier : les tiennes sont d'abord mises de côté, rien n'est effacé.
 - **Il se met à jour tout seul** depuis ce dépôt : il prévient, et n'installe rien sans un clic.
 
 ## Sécurité
 
-- Nuance **ne touche jamais à Windows**, ni au BIOS, ni aux pilotes.
+- Nuance **ne touche jamais au BIOS ni aux pilotes**. Dans Windows, une seule chose, et **seulement si tu cliques et acceptes** : remettre le fichier d'échange « géré par le système » quand la mémoire virtuelle est trop petite pour le jeu (Windows demande la permission, tes anciens réglages sont gardés et **Plus ▾ → Fichier d'échange : remettre comme avant** les remet).
 - Il lance seulement `vodka.exe`, **jamais `vodka-launcher.exe`** (sa page « PC Setup » modifie Windows).
-- Il écrit dans son propre dossier, dans le `settings.ini` de VODKA quand il le règle (copie gardée), et dans le dossier de VODKA seulement les fichiers officiels que tu as acceptés.
+- Il écrit dans son propre dossier, dans le `settings.ini` de VODKA quand il le règle (copie gardée), et dans le dossier de VODKA seulement les fichiers officiels que tu as acceptés. Dans le cache du pilote NVIDIA, il ne met de côté ou ne supprime rien sans ton accord.
 - Les mises à jour de Nuance viennent uniquement de ce dépôt (`github.com`), en HTTPS, avec une empreinte **SHA-256** vérifiée. L'ancienne version est gardée (`Nuance.old.exe`).
 
 Pour couper la recherche de mises à jour : crée un fichier vide `pas-de-mise-a-jour.txt` à côté de `Nuance.exe`.

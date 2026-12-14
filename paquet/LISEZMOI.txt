@@ -63,7 +63,10 @@ LA FENÊTRE NUANCE
   FR | EN       : la langue de la fenêtre.
 
 CE QUE NUANCE NE FAIT JAMAIS
-  Il ne touche ni à Windows, ni au BIOS, ni aux pilotes.
+  Il ne touche ni au BIOS, ni aux pilotes, ni à Windows, avec une seule exception, et seulement
+  si tu cliques et acceptes : remettre le fichier d'échange « géré par le système » quand la
+  mémoire virtuelle est trop petite pour le jeu. Tes anciens réglages sont gardés
+  (Plus ▾ → Fichier d'échange : remettre comme avant).
   Il lance seulement vodka.exe, JAMAIS vodka-launcher.exe (sa page « PC Setup » modifie Windows).
   Il écrit dans son propre dossier, dans le settings.ini de VODKA quand il le règle (copie gardée), et
   dans le dossier de VODKA seulement les fichiers officiels que tu as acceptés.

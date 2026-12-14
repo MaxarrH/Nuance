@@ -7,7 +7,7 @@
 #     plus haut. Un cran qui a echoue n'est plus retente (plafond). Une partie trop courte ne change rien.
 #  4. Un reglage change par le joueur dans le menu du jeu (F10) n'est plus jamais touche ensuite.
 #
-# Ne touche jamais a Windows, aux pilotes ni au BIOS. Ecrit seulement dans ce dossier :
+# Ne touche jamais a Windows, aux pilotes ni au BIOS (le fichier d'echange : echange.ps1, a la demande du joueur). Ecrit seulement dans ce dossier :
 #   data\7952987A\settings.ini (copie d'origine : settings.ini.avant-adaptatif), adaptatif\etat.json, BILAN.txt.
 # REVENIR-AU-DEBUT.cmd remet tout comme avant le premier lancement adaptatif.
 param(
@@ -42,7 +42,12 @@ param(
     [string]$Langue = 'fr',
     [string]$Carte, [int]$VramMo, [int]$Coeurs, [int]$Fils, [int]$RamGo, [string]$Ecran, [string]$Processeur, [int]$Hz,
     # Limite de la memoire virtuelle de Windows (RAM + fichier d'echange), en Go ; lue par Nuance
-    [int]$CommitGo
+    [int]$CommitGo,
+    # Essais : -Rebar oui|non impose l'etat du Resizable BAR ; -CacheGo impose la taille du cache de shaders du pilote ecrit pendant la partie
+    [string]$Rebar,
+    # Essais : -EchangeAuto oui|non impose « fichier d'echange gere par Windows »
+    [string]$EchangeAuto,
+    [double]$CacheGo = -1
 )
 $ErrorActionPreference = 'Stop'
 $bin = $PSScriptRoot
@@ -70,6 +75,42 @@ function Say([string]$s, [string]$c = 'Gray') { Write-Host $s -ForegroundColor $
 $inv = [System.Globalization.CultureInfo]::InvariantCulture
 # Texte du bilan dans la langue de Nuance (-Langue en : anglais)
 function T([string]$fr, [string]$en) { if ($Langue -eq 'en') { $en } else { $fr } }
+# Budget de streaming en Series X pour les cartes de 12 Go et moins (rien au-dessus : celui du jeu, ~6236 Mo).
+# Le jeu veut ~6236 Mo en Series X. Un budget trop petit = des millions de chargements refuses (objets moins detailles ou absents).
+# Valeurs tirees de la place libre mesuree le 13/12 (memoire hors streaming + 8 % de marge).
+# Sans Resizable BAR, la carte compte un cran plus bas : 16 Go comme 12, 12 comme 10, 10 comme 8 (repere de Kelvaroq, 14/12).
+function Budget-Streaming {
+    $v = [int]$hw.vramMo
+    if ($v -le 0) { return $null }
+    if ($hw.rebar -eq $false) { $v = $(if ($v -ge 15000) { 12000 } elseif ($v -ge 11000) { 10000 } elseif ($v -ge 9500) { 8000 } else { 6000 }) }
+    if ($v -gt 12500) { return $null }
+    return $(if ($v -ge 11000) { 4700 } elseif ($v -ge 9500) { 4600 } elseif ($v -ge 7500) { 3300 } else { 2500 })
+}
+# Cache de shaders du pilote NVIDIA (%LOCALAPPDATA%\NVIDIA\DXCache), lecture seule : les fichiers ecrits pendant la derniere
+# partie sont ceux du jeu. Le pilote les ouvre en entier a chaque demarrage ; au-dela de 8 Go (16 Go de RAM ou moins),
+# 16 Go (jusqu'a 32 Go) ou 32 Go, Nuance propose de les mettre de cote (repere de Kelvaroq, 14/12). Rien n'est touche ici.
+function Lire-CachePilote {
+    if ($hw.vendeur -ne 'nvidia') { return $null }
+    $seuil = $(if ($hw.ramGo -le 16) { 8 } elseif ($hw.ramGo -le 32) { 16 } else { 32 })
+    $dossier = Join-Path $env:LOCALAPPDATA 'NVIDIA\DXCache'
+    $r = [ordered]@{ go = 0.0; seuil = $seuil; totalGo = 0.0; fichiers = @() }
+    try {
+        $tous = @(Get-ChildItem -LiteralPath $dossier -File -Filter '*.nvph' -ErrorAction Stop)
+        $r.totalGo = [math]::Round((($tous | Measure-Object Length -Sum).Sum) / 1GB, 1)
+        if ($CacheGo -ge 0) { $r.go = $CacheGo; if ($CacheGo -gt $seuil) { $r.fichiers = @('essai') }; return $r }
+        if (-not (Test-Path -LiteralPath $logPath)) { return $r }
+        $j = Get-Item -LiteralPath $logPath
+        # Debut de la partie : la premiere heure du journal (UTC) ; play.log est reecrit a chaque partie, sa date de creation reste l'ancienne
+        $t0 = $null
+        foreach ($l in (Get-Content -LiteralPath $logPath -TotalCount 400 -ErrorAction Stop)) { if ($l -match '(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z') { $t0 = [datetime]::SpecifyKind([datetime]::ParseExact($Matches[1], 'yyyy-MM-ddTHH:mm:ss', $inv), 'Utc').ToLocalTime(); break } }
+        if (-not $t0) { return $r }
+        $debut = $t0.AddMinutes(-2); $fin = $j.LastWriteTime.AddMinutes(2)
+        $partie = @($tous | Where-Object { $_.LastWriteTime -ge $debut -and $_.LastWriteTime -le $fin })
+        $r.go = [math]::Round((($partie | Measure-Object Length -Sum).Sum) / 1GB, 1)
+        if ($r.go -gt $seuil) { $r.fichiers = @($partie | ForEach-Object { $_.FullName }) }
+    } catch { }
+    return $r
+}
 # Les decisions sont gardees en francais dans l'etat (Nuance les relit) : en anglais, seul le bilan affiche est traduit.
 $decisionsEn = @(
     @("PLANTAGE de la carte pendant la partie (", "Graphics card CRASH during the session ("),
@@ -110,7 +151,9 @@ $decisionsEn = @(
     @(" Un fichier du jeu ou de larp manque (code 0xC0000135) : relance l'installation de Nuance.", " A game or larp file is missing (code 0xC0000135): run Nuance's install again."),
     @("partie normale apres le mode sur : reglages normaux remis.", "normal session after safe mode: normal settings restored."),
     @("le jeu a manque de place pour charger les decors (budget de streaming plein) alors que la carte a encore de la memoire : budget de streaming agrandi de ", "the game ran out of room to load the scenery (streaming budget full) while the card still has memory: streaming budget raised by "),
-    @(" %, sans changer de cran.", " %, without changing the step.")
+    @(" %, sans changer de cran.", " %, without changing the step."),
+    @("p90 inconnue", "p90 unknown"),
+    @("30 images/s pas tenues (charge de la carte inconnue avec VODKA) : un cran plus bas pour essayer.", "30 fps not held (card load unknown with VODKA): one step down to try.")
 )
 function Decision-En([string]$d) {
     if ($Langue -ne 'en') { return $d }
@@ -141,6 +184,11 @@ function Get-Hardware {
         try {
             $q = & $smi --query-gpu=name,driver_version,memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1
             if ($q) { $p = $q -split ','; $hw.carte = $p[0].Trim(); $hw.pilote = $p[1].Trim(); $hw.vramMo = [int]$p[2].Trim(); $hw.vendeur = 'nvidia' }
+        } catch { }
+        # Resizable BAR (lecture seule) : sans lui, la fenetre BAR1 du processeur sur la carte fait 256 Mo ; avec, toute la memoire de la carte
+        try {
+            $m = (& $smi -q -d MEMORY 2>$null) -join "`n"
+            if ($m -match '(?s)BAR1 Memory Usage\s*\n\s*Total\s*:\s*(\d+)\s*MiB') { $hw.bar1Mo = [int]$Matches[1] }
         } catch { }
     }
     $vcs = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -and $_.Name -notmatch 'Basic|Remote|Virtual|Parsec|Meta' })
@@ -260,6 +308,8 @@ if ($VramMo) { $hw.vramMo = $VramMo }
 if ($Coeurs) { $hw.coeurs = $Coeurs }
 if ($Fils) { $hw.fils = $Fils }
 if ($RamGo) { $hw.ramGo = $RamGo }
+# Resizable BAR : connu seulement sur NVIDIA (nvidia-smi) ; inconnu ailleurs, rien n'est change
+$hw.rebar = $(if ($Rebar -eq 'oui') { $true } elseif ($Rebar -eq 'non') { $false } elseif ($hw.vendeur -eq 'nvidia' -and $hw.Contains('bar1Mo') -and [int]$hw.bar1Mo -gt 0) { [int]$hw.bar1Mo -ge 2048 } else { $null })
 # Memoire virtuelle (commit limit = RAM + fichier d'echange) : lue seulement, Nuance ne touche jamais au fichier d'echange
 $hw.commitGo = $(if ($CommitGo) { $CommitGo } else { try { [int]((Get-CimInstance Win32_OperatingSystem -Property TotalVirtualMemorySize).TotalVirtualMemorySize / 1MB) } catch { 0 } })
 if ($Processeur) { $hw.cpu = $Processeur }
@@ -452,6 +502,28 @@ if ($Choisir -or $MonterToutSeul -or $DistanceAuto -or $Mfg) {
     return
 }
 if ($Infos) {
+    $niveauAffiche = [int]$(if ($impose -ge 0) { $impose } else { $etat.niveau })
+    # Memoire virtuelle conseillee : 26 Go en Series X (18 en Series S), plus la memoire de la carte (16 Go au plus),
+    # que le pilote compte aussi (repere de Kelvaroq, 14/12 ; leur plancher RAM + carte + 8 Go n'est pas repris : 47,7 Go
+    # suffisent a VODKA sur une RTX 5080 avec 32 Go, partie stable de 22 min le 13/12).
+    $memoireConseillee = $(if ($crans[$niveauAffiche].console -eq 'series-x') { 26 } else { 18 }) + [int][math]::Min(16, [math]::Round($hw.vramMo / 1024))
+    $cachePilote = Lire-CachePilote
+    # Fichier d'echange gere par Windows : il grandit tout seul tant que le disque systeme a de la place ; pas d'alerte alors
+    $pfAuto = $null; $libreSysGo = -1
+    try { $pfAuto = [bool](Get-CimInstance Win32_ComputerSystem -Property AutomaticManagedPagefile).AutomaticManagedPagefile } catch { }
+    try { $libreSysGo = [int]((Get-PSDrive -Name $env:SystemDrive.Substring(0, 1) -ErrorAction Stop).Free / 1GB) } catch { }
+    if ($EchangeAuto -eq 'oui') { $pfAuto = $true } elseif ($EchangeAuto -eq 'non') { $pfAuto = $false }
+    # Un fichier d'echange regle a la main peut grandir jusqu'a sa taille maximale : la memoire virtuelle possible est
+    # RAM + somme des maximums (un maximum de 0 = gere par Windows pour ce fichier)
+    $commitPossible = [int]$hw.commitGo
+    if (-not $CommitGo -and $pfAuto -eq $false) {
+        try {
+            $pfs = @(Get-CimInstance Win32_PageFileSetting -ErrorAction Stop)
+            if ($pfs.Count -gt 0 -and -not ($pfs | Where-Object { [int]$_.MaximumSize -eq 0 })) { $commitPossible = [math]::Max($commitPossible, [int]$hw.ramGo + [int](($pfs | Measure-Object MaximumSize -Sum).Sum / 1024)) }
+        } catch { }
+    }
+    $manque = [math]::Max(0, $memoireConseillee - $commitPossible)
+    $alerteMem = [bool]($hw.commitGo -gt 0 -and $manque -gt 0 -and -not ($pfAuto -and $libreSysGo -ge $manque + 5))
     $info = [ordered]@{
         pc = $hw; famille = $famille; puissance = $score; connue = [bool]$connue; mesuree = [bool]$mesuree; hybride = [bool]$hybride
         sortie = "${sortieL}x${sortieH}"; generation = "$fgGen $fgX"; modele = $preset; textures = $textures
@@ -464,7 +536,12 @@ if ($Infos) {
         dossierJeu = $(if (Test-Path (Join-Path $here 'game-dir.txt')) { (Get-Content (Join-Path $here 'game-dir.txt') -TotalCount 1).Trim() } else { '' })
         cache = $cacheDir; cachePartage = $cachePartage
         memoireVirtuelle = [int]$hw.commitGo
-        alerteMemoire = [bool]($hw.commitGo -gt 0 -and $hw.commitGo -lt $(if ($crans[[int]$(if ($impose -ge 0) { $impose } else { $etat.niveau })].console -eq 'series-x') { 26 } else { 18 }))
+        memoireConseillee = [int]$memoireConseillee
+        alerteMemoire = $alerteMem
+        echangeAuto = $pfAuto; disqueSystemeLibreGo = $libreSysGo; memoireVirtuellePossible = $commitPossible
+        rebar = $hw.rebar
+        budgetStreamVodka = [int]$(if ($Externe -and $Vodka -and $hw.rebar -eq $false -and $crans[$niveauAffiche].console -eq 'series-x') { $bs = Budget-Streaming; if ($bs) { $bs } else { 0 } } else { 0 })
+        cachePilote = $cachePilote
         modeSur = [bool]($null -ne $etat.PSObject.Properties['modeSur'] -and $etat.modeSur)
         partieLue = [bool]((Test-Path -LiteralPath $logPath) -and ((Get-Item -LiteralPath $logPath).LastWriteTimeUtc.ToString('o') -ne $etat.dernierJournal))
     }
@@ -482,15 +559,18 @@ function Read-Session([string]$path) {
     $w = New-Object System.Collections.Generic.List[object]
     $vramPct = 0; $fin = $false; $crash = $null; $affame = $false; $dlssEchec = $false; $memSys = $null; $refusSec = 0.0; $monde = $false
     foreach ($l in $lines) {
-        if ($l -match '([\d.]+) fps, .*?\(([\d.]+) ms preparing.*?(\d+) draws/frame.*?about (\d+)% busy') {
+        # VODKA ecrit la meme ligne sans « about N% busy » : la charge de la carte est alors inconnue (-1)
+        if ($l -match '([\d.]+) fps, .*?\(([\d.]+) ms preparing.*?(\d+) draws/frame(?:.*?about (\d+)% busy)?') {
             $d = [int]$Matches[3]
             if ($d -ge 1000) {
-                $o = [pscustomobject]@{ fps = [double]::Parse($Matches[1], $inv); prep = [double]::Parse($Matches[2], $inv); busy = [int]$Matches[4]; saute = 0.0 }
+                $o = [pscustomobject]@{ fps = [double]::Parse($Matches[1], $inv); prep = [double]::Parse($Matches[2], $inv); busy = $(if ($Matches[4]) { [int]$Matches[4] } else { -1 }); saute = 0.0 }
                 # objets sautes faute de pipeline pret (la fenetre de saut des pipelines)
                 if ($l -match 'dropped per frame: ([\d.]+) without a host pipeline') { $o.saute = [double]::Parse($Matches[1], $inv) }
                 $w.Add($o); $monde = $true
             }
         }
+        # VODKA : « card memory summary ... card_mb=X budget_mb=Y »
+        if ($l -match 'card memory summary .*?card_mb=(\d+) budget_mb=(\d+)') { $p = 100.0 * [int]$Matches[1] / [math]::Max(1, [int]$Matches[2]); if ($p -gt $vramPct) { $vramPct = $p } }
         if ($l -match "the card's own in use (\d+) MB of a budget of (\d+) MB") { $p = 100.0 * [int]$Matches[1] / [math]::Max(1, [int]$Matches[2]); if ($p -gt $vramPct) { $vramPct = $p } }
         if ($l -match 'title: ending') { $fin = $true }
         if (-not $crash -and $l -match '0x887A000[56]|device (removed|lost|hung)|DEVICE_REMOVED|panicked at') { $crash = $l.Trim() }
@@ -506,7 +586,9 @@ function Read-Session([string]$path) {
         $f = @($jeu.fps | Sort-Object); $b = @($jeu.busy | Sort-Object); $pr = @($jeu.prep | Sort-Object)
         $r.tenu = @($jeu | Where-Object { $_.fps -ge 29.0 }).Count / [double]$jeu.Count
         $r.p10 = $f[[int][math]::Floor(($f.Count - 1) * 0.10)]
-        $r.carteP90 = $b[[int][math]::Floor(($b.Count - 1) * 0.90)]
+        # Charge de la carte inconnue (VODKA) : -1
+        $b = @($b | Where-Object { $_ -ge 0 })
+        $r.carteP90 = $(if ($b.Count -gt 0) { $b[[int][math]::Floor(($b.Count - 1) * 0.90)] } else { -1 })
         $r.prepMed = $pr[[int][math]::Floor(($pr.Count - 1) * 0.50)]
         $r.sautes = @($jeu | Where-Object { $_.saute -gt 0 }).Count / [double]$jeu.Count
     }
@@ -528,7 +610,7 @@ if ((Test-Path -LiteralPath $logPath) -and -not $nouveau) {
         $etat.dernierJournal = $stamp
         $avant = [int]$etat.niveau
         $etat | Add-Member -NotePropertyName parties -NotePropertyValue ([int]$etat.parties + 1) -Force
-        $txt = '{0:N1} min dans le monde, 30 images/s tenues {1:N0} % du temps, p10 {2:N1} images/s, carte occupee p90 {3} %, preparation {4:N1} ms, memoire de la carte {5:N0} %' -f $s.minutes, (100 * $s.tenu), $s.p10, $s.carteP90, $s.prepMed, $s.vramPct
+        $txt = '{0:N1} min dans le monde, 30 images/s tenues {1:N0} % du temps, p10 {2:N1} images/s, carte occupee p90 {3}, preparation {4:N1} ms, memoire de la carte {5:N0} %' -f $s.minutes, (100 * $s.tenu), $s.p10, $(if ($s.carteP90 -ge 0) { "$($s.carteP90) %" } else { 'inconnue' }), $s.prepMed, $s.vramPct
         $mfgNote = ''
         if ($mfgOn -and ($s.dlssEchec -or $s.crash)) {
             $etat | Add-Member -NotePropertyName mfgEchec -NotePropertyValue $true -Force
@@ -568,12 +650,18 @@ if ((Test-Path -LiteralPath $logPath) -and -not $nouveau) {
             if ($s.carteP90 -ge 92) {
                 $etat.niveau = [math]::Max(0, $avant - 1); $etat.plafond = [math]::Min([int]$etat.plafond, $avant - 1); $etat.bonnes = 0
                 $decision = "30 images/s pas tenues et carte au bout : un cran plus bas. $txt"
+            } elseif ($s.carteP90 -lt 0 -and -not ($null -ne $etat.PSObject.Properties['baisseAveugle'] -and $etat.baisseAveugle)) {
+                # VODKA ne donne pas la charge de la carte : un cran plus bas, une seule fois ; si la partie suivante ne tient
+                # toujours pas, c'est le processeur (ou des chargements) qui limite et on ne baisse plus
+                $etat.niveau = [math]::Max(0, $avant - 1); $etat.bonnes = 0
+                if ($null -eq $etat.PSObject.Properties['baisseAveugle']) { $etat | Add-Member -NotePropertyName baisseAveugle -NotePropertyValue $true } else { $etat.baisseAveugle = $true }
+                $decision = "30 images/s pas tenues (charge de la carte inconnue avec VODKA) : un cran plus bas pour essayer. $txt"
             } else {
                 $etat.bonnes = 0
                 $limiteCpu = $true
                 $decision = "30 images/s pas tenues, mais la carte n'est pas au bout : c'est le processeur (ou des chargements) qui limite ; baisser l'image n'aiderait pas. $txt"
             }
-        } elseif ($s.tenu -ge 0.98 -and $s.p10 -ge 29.5 -and $s.carteP90 -le 80) {
+        } elseif ($s.tenu -ge 0.98 -and $s.p10 -ge 29.5 -and $s.carteP90 -ge 0 -and $s.carteP90 -le 80) {
             $etat.bonnes = [int]$etat.bonnes + 1
             if (-not $monter) { $decision = "tout tient avec de la marge. (Montee automatique coupee : valeur sure.) $txt" }
             elseif ($etat.bonnes -ge 2 -and $avant -lt [int]$etat.plafond) { $etat.niveau = $avant + 1; $etat.bonnes = 0; $decision = "deux parties de suite avec de la marge : un cran plus haut (plus belle image). $txt" }
@@ -583,6 +671,8 @@ if ((Test-Path -LiteralPath $logPath) -and -not $nouveau) {
             $etat.bonnes = 0
             $decision = "tout tient, sans assez de marge pour monter : on garde ce cran. $txt"
         }
+        # Une partie qui tient 30 images/s remet a zero la baisse « a l'aveugle » (VODKA)
+        if ($s.minutes -ge $MinutesMin -and $s.tenu -ge 0.90 -and $s.p10 -ge 27.5 -and $null -ne $etat.PSObject.Properties['baisseAveugle']) { $etat.baisseAveugle = $false }
         if ($etaitSur -and -not $etat.modeSur) { $decision = "partie normale apres le mode sur : reglages normaux remis. " + $decision }
         $decision += $mfgNote
         # Reglages fins, seulement sur une partie qui compte (assez longue, pas la premiere, pas un plantage)
@@ -766,10 +856,8 @@ if ($buildAmd) {
 }
 $args_ = @('--console', $c.console)
 # Budget de streaming : recommandation larp pour les cartes de 12 Go et moins en Series X
-if ($c.console -eq 'series-x' -and $hw.vramMo -gt 0 -and $hw.vramMo -le 12500) {
-    # Le jeu veut ~6236 Mo en Series X. Un budget trop petit = des millions de chargements refuses (objets moins detailles ou absents).
-    # Valeurs tirees de la place libre mesuree le 13/12 (memoire hors streaming + 8 % de marge) ; +25 % par cran de streamPlus.
-    $sb = $(if ($hw.vramMo -ge 11000) { 4700 } elseif ($hw.vramMo -ge 9500) { 4600 } elseif ($hw.vramMo -ge 7500) { 3300 } else { 2500 })
+$sb = Budget-Streaming
+if ($c.console -eq 'series-x' -and $sb) {
     $sp = $(if ($null -ne $etat.PSObject.Properties['streamPlus']) { [int]$etat.streamPlus } else { 0 })
     $sb = [int][math]::Min(6236, $sb * (1 + 0.25 * $sp))
     $args_ += @('--stream-budget', [string]$sb)

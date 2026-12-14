@@ -63,7 +63,10 @@ THE NUANCE WINDOW
   FR | EN       : the window's language.
 
 WHAT NUANCE NEVER DOES
-  It never touches Windows, the BIOS or the drivers.
+  It never touches the BIOS or the drivers, nor Windows, with one exception, and only if you
+  click and agree: setting the page file back to "system managed" when the virtual memory is
+  too small for the game. Your previous settings are kept
+  (More ▾ → Page file: put back as before).
   It only launches vodka.exe, NEVER vodka-launcher.exe (its "PC Setup" page changes Windows).
   It writes into its own folder, into VODKA's settings.ini when it tunes it (copy kept), and into
   VODKA's folder only the official files you accepted.

@@ -23,6 +23,9 @@ param(
     [string]$Resolution = '',
     [string]$DlssPreset = '',
     [string]$Famille = '',
+    # -StreamBudget <Mo> (VODKA regle par Nuance, carte sans Resizable BAR) : budget de streaming un cran plus bas ;
+    # un budget choisi dans le launcher-config.json de VODKA passe avant
+    [int]$StreamBudget = 0,
     # Essai : affiche les reglages et la ligne de commande, ne lance rien
     [switch]$Montrer
 )
@@ -115,6 +118,7 @@ if ($vodka) {
     $dc = Opt 'dstorageCacheGb' $null; if ($null -ne $dc) { $env:LARP_DSTORAGE_CACHE_GB = [string]$dc }
     if (-not $cons) { $cons = [string](Opt 'console' 'series-s') }
     foreach ($kv in @(@('streamBudget', '--stream-budget'), @('cardBudget', '--card-budget'))) { $v = Opt $kv[0] $null; if ($null -ne $v) { $script:extra += @($kv[1], [string]$v) } }
+    if ($Gere -and $StreamBudget -gt 0 -and $null -eq (Opt 'streamBudget' $null)) { $script:extra += @('--stream-budget', [string]$StreamBudget) }
     $intro = -not (Opt 'skipIntro' $true)
 } else {
     if (-not $cons) { $cons = 'series-x' }
