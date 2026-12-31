@@ -57,6 +57,7 @@ Nuance's package contains **neither the game, nor VODKA, nor any NVIDIA or Micro
   - **NVIDIA driver shader cache** too big for your RAM: a click offers to set it aside (renamed to `.old`).
 - **It cleans up leftovers** (**More ▾ → Clean up leftovers…**): the NVIDIA driver caches your engine no longer uses (leftovers of old builds), with the list and the size; nothing is deleted without your "Yes".
 - **It imports saves** from another folder: yours are put aside first, nothing is deleted.
+- **It shows the multiplayer servers** (**Servers** tab) of [AmericasM](https://americasm.tech), a separate program, with their players and a search. "Join" opens AmericasM, if it is installed, on the server you picked; Nuance does not download it and contains none of it. The list is requested from americasm.tech only when you open the tab.
 - **It updates itself** from this repository: it tells you, and installs nothing without a click.
 
 ## Safety

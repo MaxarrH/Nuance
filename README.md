@@ -57,6 +57,7 @@ Le paquet de Nuance ne contient **ni le jeu, ni VODKA, ni aucun fichier NVIDIA o
   - **cache de shaders du pilote NVIDIA** trop gros pour ta mémoire vive : un clic propose de le mettre de côté (renommé en `.old`).
 - **Il nettoie les restes** (**Plus ▾ → Nettoyer les restes…**) : les caches du pilote NVIDIA que ton moteur n'utilise plus (restes d'anciens builds), avec la liste et la taille ; rien n'est supprimé sans ton « Oui ».
 - **Il importe des sauvegardes** d'un autre dossier : les tiennes sont d'abord mises de côté, rien n'est effacé.
+- **Il montre les serveurs multijoueur** (onglet **Serveurs**) d'[AmericasM](https://americasm.tech), un programme à part, avec leurs joueurs et une recherche. « Rejoindre » ouvre AmericasM, s'il est installé, sur le serveur choisi ; Nuance ne le télécharge pas et n'en contient rien. La liste est demandée à americasm.tech seulement quand tu ouvres l'onglet.
 - **Il se met à jour tout seul** depuis ce dépôt : il prévient, et n'installe rien sans un clic.
 
 ## Sécurité

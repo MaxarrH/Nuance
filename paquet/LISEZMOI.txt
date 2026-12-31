@@ -59,6 +59,9 @@ LA FENÊTRE NUANCE
                   Il ne monte JAMAIS tout seul, sauf si tu coches la case.
   Importer des sauvegardes : copie les sauvegardes d'un autre dossier dans le moteur choisi ; les tiennes
                   sont d'abord mises de côté dans « sauvegardes-gardees ».
+  Serveurs      : l'onglet à côté de « Jeu ». Les serveurs multijoueur d'AmericasM (https://americasm.tech), un
+                  programme à part que Nuance ne télécharge pas. « Rejoindre » l'ouvre sur le serveur choisi ; il
+                  lance le jeu avec ses propres réglages. La liste n'est demandée que quand tu ouvres l'onglet.
   Bilan détaillé : tout ce que Nuance a mesuré et décidé.
   FR | EN       : la langue de la fenêtre.
 

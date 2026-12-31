@@ -130,6 +130,19 @@ namespace Nuance
         static readonly Dictionary<string, string> XamlEn = new Dictionary<string, string> {
             { "GTA VI sur PC, réglé pour ton ordinateur", "GTA VI on PC, tuned for your computer" },
             { "Changer de moteur", "Change engine" },
+            // pages, et serveurs multijoueur
+            { "Jeu", "Game" },
+            { "Serveurs", "Servers" },
+            { "SERVEURS MULTIJOUEUR · AMERICASM", "MULTIPLAYER SERVERS · AMERICASM" },
+            { "Chercher : nom, mot-clé, langue", "Search: name, tag, language" },
+            { "Chercher un serveur", "Search for a server" },
+            { "Actualiser", "Refresh" },
+            { "AmericasM n'est pas installé", "AmericasM is not installed" },
+            { "C'est un programme à part, qui fait jouer à plusieurs. Nuance ne le télécharge pas : le bouton ouvre sa page. Une fois installé, appuie sur Actualiser.",
+              "It's a separate program for playing together. Nuance doesn't download it: the button opens its page. Once it's installed, press Refresh." },
+            { "Ouvrir sa page", "Open its page" },
+            { "Rejoindre ouvre AmericasM, qui lance le jeu avec ses propres réglages : le moteur et la qualité choisis dans Nuance ne servent pas ici.",
+              "Join opens AmericasM, which starts the game with its own settings: the engine and quality chosen in Nuance are not used here." },
             { "MOTEUR", "ENGINE" },
             // premier écran sans moteur
             { "Nuance utilise VODKA", "Nuance uses VODKA" },
@@ -250,6 +263,8 @@ namespace Nuance
                 if (args[i] == "--test-runtimes") TestRuntimes = args[i + 1];   // "<dossier VODKA>|<nvidia oui/non>|<rapport>" : télécharge ce qui manque, puis quitte
                 if (args[i] == "--test-runtimes-source") RtOverride = args[i + 1];   // essai : autre adresse pour les téléchargements (fausse adresse, serveur local)
                 if (args[i] == "--test-lancement") TestLancement = args[i + 1];   // écrit la ligne de lancement de l'autre larp/VODKA, essayée avec -Montrer, puis quitte
+                if (args[i] == "--capture-serveurs") { Capture = args[i + 1]; CaptureServeurs = true; }   // page Serveurs
+                if (args[i] == "--essai-serveurs") EssaiServeurs = args[i + 1];   // "<liste .json>|<AmericasM installé oui/non>|<recherche>" : sans Internet ni registre
                 if (args[i] == "--essai-verifs") EssaiVerifs = true;
                 if (args[i] == "--essai-echange") EssaiEchange = true;   // le réglage du fichier d'échange montre ce qu'il ferait, sans rien changer   // affiche les avertissements du PC (Resizable BAR coupé, mémoire virtuelle petite, gros cache du pilote)
             }
@@ -374,6 +389,7 @@ namespace Nuance
                 {
                     E<Grid>("Splash").Visibility = Visibility.Collapsed;
                     if (CaptureMaj) { ShowUpdate(() => L("Nuance 1.0.1 est disponible (tu as la 1.0.0)", "Nuance 1.0.1 is available (you have 1.0.0)"), () => L("Exemple : la génération d'images DLSS de VODKA est reprise quand Nuance le lance.", "Example: VODKA's DLSS frame generation is kept when Nuance launches it."), () => L("Mettre à jour", "Update"), null); Win.UpdateLayout(); }
+                    if (CaptureServeurs) { if (EssaiServeurs != null) E<TextBox>("SrvFind").Text = EssaiServeurs.Split('|')[2]; await ShowServeurs(true); }
                     if (CaptureBascule) await ChangeLangue(!En);
                     DoCapture(Capture); return;
                 }
@@ -1205,6 +1221,156 @@ namespace Nuance
                 t.Text = L("⚠ Au-dessus du recommandé (" + Noms[reco] + ") : plus beau, mais peut ralentir dans les endroits chargés. Choix à toi.", "⚠ Above recommended (" + Noms[reco] + "): prettier, but may slow down in busy places. Your call.");
             }
             if (i > plafond) t.Text = L("⚠ Ce cran a déjà fait ralentir ou planter ton PC : " + Noms[plafond] + " au maximum est conseillé.", "⚠ This step already made your PC slow down or crash: " + Noms[plafond] + " at most is advised.");
+        }
+
+        // ------------------------------------------------------------ serveurs multijoueur (AmericasM, https://americasm.tech)
+        // AmericasM est un programme à part : Nuance ne l'installe pas et n'en contient rien. La page montre sa liste publique ;
+        // « Rejoindre » donne le serveur au programme que son installateur a déclaré dans Windows pour les liens americasm://.
+        const string AmListe = "https://americasm.tech/v1/directory", AmPage = "https://americasm.tech/download";
+        const int AmMax = 4 * 1024 * 1024;   // la liste fait bien moins de 100 Ko
+        bool CaptureServeurs;
+        string EssaiServeurs;
+        class Serveur
+        {
+            public string Id, Nom, Texte; public string[] Mots; public int Joueurs, Places; public bool Liste;
+            public bool Complet { get { return Places > 0 && Joueurs >= Places; } }
+        }
+        List<Serveur> Serveurs;   // null = pas encore lue
+        bool SrvLoading, SrvEchec, AmInstalle;
+        DateTime SrvLu = DateTime.MinValue;
+
+        static string AmFetch()
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            var r = Req(AmListe, -1, 0); r.Timeout = 10000; r.ReadWriteTimeout = 10000;
+            using (var resp = r.GetResponse()) using (var st = resp.GetResponseStream()) using (var ms = new MemoryStream())
+            {
+                var buf = new byte[16384]; int n;
+                while ((n = st.Read(buf, 0, buf.Length)) > 0) { ms.Write(buf, 0, n); if (ms.Length > AmMax) throw new InvalidDataException(); }
+                return Encoding.UTF8.GetString(ms.ToArray());
+            }
+        }
+        // Ces textes sont écrits par les gens qui tiennent les serveurs : une seule ligne, coupés, sans caractère de contrôle ni de
+        // sens d'écriture, et toujours montrés comme du simple texte.
+        static string AmTexte(object o, int max)
+        {
+            var sb = new StringBuilder();
+            foreach (char c in (o as string) ?? "")
+                if (char.IsControl(c) || char.IsWhiteSpace(c)) sb.Append(' ');
+                else if (char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format || c == '\u200D') sb.Append(c);
+            string s = Regex.Replace(sb.ToString(), " +", " ").Trim();
+            if (s.Length <= max) return s;
+            return s.Substring(0, char.IsHighSurrogate(s[max - 1]) ? max - 1 : max).TrimEnd() + "…";
+        }
+        static bool AmId(string id) { return id != null && Regex.IsMatch(id, @"\Acta:[0-9a-f]{32}\z"); }
+        static string AmLien(string id) { if (!AmId(id)) throw new ArgumentException("id"); return "americasm://connect/" + id; }
+        // Les plus remplis d'abord ; un serveur sans nom ou sans identifiant correct ne peut pas être rejoint : il est laissé de côté.
+        static List<Serveur> AmLire(string json)
+        {
+            var l = new List<Serveur>();
+            var tout = new JavaScriptSerializer { MaxJsonLength = AmMax }.DeserializeObject(json) as object[];
+            if (tout == null) throw new InvalidDataException();
+            foreach (var d in tout.OfType<Dictionary<string, object>>())
+            {
+                Func<string, object> v = k => { object o; return d.TryGetValue(k, out o) ? o : null; };
+                Func<string, int> n = k => { var o = v(k); return o is int ? Math.Max(0, (int)o) : 0; };
+                var s = new Serveur { Id = v("server_id") as string, Nom = AmTexte(v("name"), 80), Texte = AmTexte(v("description"), 220), Joueurs = n("players"), Places = n("max_players"), Liste = v("whitelisted") is bool && (bool)v("whitelisted") };
+                s.Mots = ((v("tags") as object[]) ?? new object[0]).Select(x => AmTexte(x, 24)).Where(x => x != "").Take(5).ToArray();
+                if (AmId(s.Id) && s.Nom != "") l.Add(s);
+            }
+            return l.OrderByDescending(s => s.Joueurs).ThenBy(s => s.Nom, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        static List<Serveur> AmChercher(List<Serveur> l, string q)
+        {
+            var mots = q.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            return l.Where(s => { string t = s.Nom + " " + string.Join(" ", s.Mots) + " " + s.Texte; return mots.All(m => t.IndexOf(m, StringComparison.CurrentCultureIgnoreCase) >= 0); }).ToList();
+        }
+        // Le programme de la commande déclarée ("C:\...\AmericasM.exe" --connect-uri "%1") est-il toujours là ?
+        static bool AmPresent()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(@"americasm\shell\open\command"))
+                {
+                    var m = Regex.Match(k == null ? "" : S(k.GetValue(null)), "^\"([^\"]+)\"");
+                    return m.Success && File.Exists(m.Groups[1].Value);
+                }
+            }
+            catch { return false; }
+        }
+        async Task ShowServeurs(bool oui)
+        {
+            E<Button>("TabJeu").IsEnabled = oui; E<Button>("TabServeurs").IsEnabled = !oui;
+            E<Grid>("PageJeu").Visibility = oui ? Visibility.Collapsed : Visibility.Visible;
+            E<Border>("PageServeurs").Visibility = oui ? Visibility.Visible : Visibility.Collapsed;
+            // lue seulement quand la page est ouverte, pas plus d'une fois par minute ; « Actualiser » la relit
+            if (oui && (DateTime.UtcNow - SrvLu).TotalSeconds > 60) await LoadServeurs();
+        }
+        async Task LoadServeurs()
+        {
+            if (SrvLoading) return;
+            SrvLoading = true; PaintServeurs();
+            try
+            {
+                var essai = EssaiServeurs == null ? null : EssaiServeurs.Split('|');
+                AmInstalle = essai != null ? essai[1] == "oui" : AmPresent();
+                Serveurs = await Task.Run(() => AmLire(essai != null ? File.ReadAllText(essai[0], Encoding.UTF8) : AmFetch()));
+                SrvEchec = false; SrvLu = DateTime.UtcNow;
+            }
+            catch { SrvEchec = true; SrvLu = DateTime.MinValue; }   // la liste déjà lue reste affichée
+            SrvLoading = false; PaintServeurs();
+        }
+        void PaintServeurs()
+        {
+            var find = E<TextBox>("SrvFind");
+            Tb("SrvHint").Visibility = find.Text == "" ? Visibility.Visible : Visibility.Hidden;
+            E<Button>("BtnSrvRefresh").IsEnabled = !SrvLoading;
+            bool lue = Serveurs != null;
+            E<Border>("SrvGet").Visibility = (lue || SrvEchec) && !AmInstalle ? Visibility.Visible : Visibility.Collapsed;
+            var list = E<StackPanel>("SrvList"); list.Children.Clear();
+            Action<string, string> dire = (t, c) => list.Children.Add(new TextBlock { Text = t, FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Hex(c), Margin = new Thickness(0, 4, 0, 12) });
+            int j = lue ? Serveurs.Sum(s => s.Joueurs) : 0;
+            Tb("SrvBig").Text = SrvLoading ? L("Lecture de la liste…", "Reading the list…") : !lue ? L("Liste indisponible", "List unavailable")
+                : Serveurs.Count + L(Serveurs.Count > 1 ? " serveurs · " : " serveur · ", Serveurs.Count == 1 ? " server · " : " servers · ") + j + L(j > 1 ? " joueurs en ligne" : " joueur en ligne", j == 1 ? " player online" : " players online");
+            if (SrvEchec && !SrvLoading) dire(L("La liste d'americasm.tech n'a pas pu être lue. Vérifie ta connexion, puis appuie sur Actualiser.", "The list from americasm.tech could not be read. Check your connection, then press Refresh.") + (lue ? L(" Voici la dernière lue.", " Here is the last one read.") : ""), "#FFC46B");
+            if (!lue) return;
+            var vus = AmChercher(Serveurs, find.Text);
+            if (vus.Count == 0 && !SrvEchec) dire(find.Text.Trim() != "" ? L("Aucun serveur ne correspond à cette recherche.", "No server matches this search.") : L("Aucun serveur ouvert en ce moment.", "No server is open right now."), "#8B93A7");
+            foreach (var s in vus) list.Children.Add(LigneServeur(s));
+        }
+        UIElement LigneServeur(Serveur s)
+        {
+            var g = new Grid();
+            foreach (var w in new[] { new GridLength(66), new GridLength(1, GridUnitType.Star), GridLength.Auto }) g.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+            var nb = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            nb.Children.Add(new TextBlock { Text = s.Joueurs.ToString(), FontSize = 20, FontWeight = FontWeights.Bold, Foreground = Hex(s.Joueurs > 0 ? "#E8EAF0" : "#5A6275") });
+            nb.Children.Add(new TextBlock { Text = s.Places > 0 ? "/ " + s.Places : "", FontSize = 11, Foreground = Hex("#8B93A7") });
+            g.Children.Add(nb);
+            var mid = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 18, 0) };
+            var tete = new DockPanel { LastChildFill = false };
+            var nom = new TextBlock { Text = s.Nom, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 520, VerticalAlignment = VerticalAlignment.Center };
+            tete.Children.Add(nom);
+            if (s.Liste) tete.Children.Add(Pastille(L("Sur liste blanche", "Whitelist"), L("Ce serveur choisit ses joueurs : il faut y être accepté.", "This server picks its players: you need to be accepted.")));
+            if (s.Complet) tete.Children.Add(Pastille(L("Complet", "Full"), null));
+            mid.Children.Add(tete);
+            if (s.Mots.Length > 0) mid.Children.Add(new TextBlock { Text = string.Join("  ·  ", s.Mots), FontSize = 12, Foreground = Hex("#A9A2D6"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 3, 0, 0) });
+            if (s.Texte != "") mid.Children.Add(new TextBlock { Text = s.Texte, FontSize = 12, Foreground = Hex("#8B93A7"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+            Grid.SetColumn(mid, 1); g.Children.Add(mid);
+            var b = new Button { Content = L("Rejoindre", "Join"), Style = (Style)Win.FindResource("Btn"), VerticalAlignment = VerticalAlignment.Center, IsEnabled = AmInstalle && !s.Complet };
+            System.Windows.Automation.AutomationProperties.SetName(b, L("Rejoindre ", "Join ") + s.Nom);
+            b.Click += (o, e) =>
+            {
+                if (Game != null) { Tell(L("Ferme d'abord le jeu.", "Close the game first.")); return; }
+                try { using (Process.Start(AmLien(s.Id))) { } }
+                catch (Exception x) { Tell(L("AmericasM n'a pas pu s'ouvrir : ", "AmericasM could not be opened: ") + x.Message, MessageBoxImage.Warning); }
+            };
+            Grid.SetColumn(b, 2); g.Children.Add(b);
+            return new Border { Background = Hex("#12151C"), BorderBrush = Hex("#262B36"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(16, 10, 14, 10), Margin = new Thickness(0, 0, 0, 8), Child = g };
+        }
+        static Border Pastille(string t, string aide)
+        {
+            return new Border { Background = Hex("#3A2A12"), CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = aide,
+                Child = new TextBlock { Text = t, FontSize = 11, Foreground = Hex("#FFC46B") } };
         }
 
         // ------------------------------------------------------------ boîtes de dialogue
@@ -2092,6 +2258,11 @@ namespace Nuance
                 stars.Children.Add(new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, FontSize = 11, Foreground = Hex("#C9BEFF") });
             }
             E<Button>("BtnSaves").Click += async (o, e) => await ImportSavesClick();
+            E<Button>("TabJeu").Click += async (o, e) => await ShowServeurs(false);
+            E<Button>("TabServeurs").Click += async (o, e) => await ShowServeurs(true);
+            E<Button>("BtnSrvRefresh").Click += async (o, e) => await LoadServeurs();
+            E<Button>("BtnGetAmericasM").Click += (o, e) => { try { Process.Start(AmPage); } catch (Exception x) { Tell(x.Message, MessageBoxImage.Warning); } };
+            E<TextBox>("SrvFind").TextChanged += (o, e) => { E<ScrollViewer>("SrvScroll").ScrollToTop(); PaintServeurs(); };
             // menu « Plus » : s'ouvre et se ferme au clic ; chaque action le ferme d'abord
             var more = E<System.Windows.Controls.Primitives.Popup>("MoreMenu"); DateTime moreClosed = DateTime.MinValue;
             more.Closed += (o, e) => moreClosed = DateTime.Now;
@@ -2281,6 +2452,7 @@ namespace Nuance
             var segs = E<Panel>("Segs");
             for (int k = 0; k < segs.Children.Count; k++) ((Border)segs.Children[k]).ToolTip = Noms[k];
             if (UpdateTexts != null) UpdateTexts();
+            PaintServeurs();
             if (Inf != null) await Refresh(true);
         }
 
