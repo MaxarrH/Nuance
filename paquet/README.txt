@@ -59,6 +59,9 @@ THE NUANCE WINDOW
                   It NEVER goes up by itself, unless you tick the box.
   Import saves  : copies the saves of another folder into the chosen engine; yours are first put aside
                   in "sauvegardes-gardees".
+  Servers       : the tab next to "Game". The multiplayer servers of AmericasM (https://americasm.tech), a
+                  separate program Nuance does not download. "Join" opens it on the server you picked; it
+                  starts the game with its own settings. The list is only requested when you open the tab.
   Full report   : everything Nuance measured and decided.
   FR | EN       : the window's language.
 

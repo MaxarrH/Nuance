@@ -64,6 +64,24 @@
           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="t" Property="Foreground" Value="#E2DCFF"/></Trigger>
         </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
+    <!-- pages Jeu | Serveurs : le bouton de la page ouverte est désactivé, et peint comme choisi -->
+    <Style x:Key="Tab" TargetType="Button">
+      <Setter Property="Foreground" Value="#8B93A7"/><Setter Property="FontSize" Value="13"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="b" Background="#00000000" CornerRadius="9" Padding="16,7"><TextBlock x:Name="t" Text="{TemplateBinding Content}"/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="t" Property="Foreground" Value="#E2DCFF"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Background" Value="#2A2350"/><Setter TargetName="t" Property="Foreground" Value="#C9BEFF"/></Trigger>
+        </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="FineScroll" TargetType="ScrollBar">
+      <Setter Property="Width" Value="16"/><Setter Property="MinWidth" Value="16"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+        <Track x:Name="PART_Track" IsDirectionReversed="True">
+          <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb">
+            <Border Background="#323949" CornerRadius="4" Margin="8,0,0,0"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+        </Track></ControlTemplate></Setter.Value></Setter>
+    </Style>
     <Style x:Key="Chrome" TargetType="Button" BasedOn="{StaticResource Btn}">
       <Setter Property="Background" Value="#00000000"/><Setter Property="BorderBrush" Value="#00000000"/><Setter Property="Padding" Value="12,4"/><Setter Property="FontSize" Value="14"/>
     </Style>
@@ -95,6 +113,13 @@
         <TextBlock Text="NUANCE" FontSize="34" FontWeight="Black" Foreground="{StaticResource Accent}"/>
         <TextBlock Text="GTA VI sur PC, réglé pour ton ordinateur" FontSize="14" Foreground="{StaticResource Muted}" Margin="2,2,0,0"/>
       </StackPanel>
+      <!-- pages : le jeu et ses réglages, ou les serveurs multijoueur -->
+      <Border HorizontalAlignment="Left" VerticalAlignment="Center" Margin="296,0,0,0" Background="#171A21" BorderBrush="#262B36" BorderThickness="1" CornerRadius="12" Padding="3">
+        <StackPanel Orientation="Horizontal">
+          <Button x:Name="TabJeu" Style="{StaticResource Tab}" Content="Jeu" IsEnabled="False"/>
+          <Button x:Name="TabServeurs" Style="{StaticResource Tab}" Content="Serveurs" Margin="2,0,0,0"/>
+        </StackPanel>
+      </Border>
       <!-- le larp qui sera lancé : cliquable pour en changer -->
       <Button x:Name="BtnLarp" HorizontalAlignment="Right" VerticalAlignment="Center" Cursor="Hand" ToolTip="Changer de moteur" MaxWidth="460">
         <Button.Template><ControlTemplate TargetType="Button">
@@ -126,7 +151,7 @@
     </Border>
 
     <!-- cartes -->
-    <Grid Grid.Row="3">
+    <Grid x:Name="PageJeu" Grid.Row="3">
       <Grid.ColumnDefinitions><ColumnDefinition Width="270"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="250"/></Grid.ColumnDefinitions>
 
       <Border Grid.Column="0" Style="{StaticResource CardBox}">
@@ -201,6 +226,41 @@
         </StackPanel>
       </Border>
     </Grid>
+
+    <!-- serveurs multijoueur (AmericasM), à la place des cartes ; les lignes sont faites par PaintServeurs -->
+    <Border x:Name="PageServeurs" Grid.Row="3" Style="{StaticResource CardBox}" Visibility="Collapsed">
+      <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <TextBlock Text="SERVEURS MULTIJOUEUR · AMERICASM" Style="{StaticResource CardTitle}"/>
+        <Grid Grid.Row="1" Margin="0,0,0,14">
+          <TextBlock x:Name="SrvBig" FontSize="22" FontWeight="Bold" VerticalAlignment="Center"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Border Background="#12151C" BorderBrush="#323949" BorderThickness="1" CornerRadius="10" Width="250" Margin="0,0,8,0">
+              <Grid>
+                <TextBlock x:Name="SrvHint" Text="Chercher : nom, mot-clé, langue" FontSize="13" Foreground="#5A6275" Margin="14,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                <TextBox x:Name="SrvFind" Background="#00000000" BorderThickness="0" Foreground="#E8EAF0" CaretBrush="#E8EAF0" FontSize="13" Padding="10,8" MaxLength="60" VerticalContentAlignment="Center" ToolTip="Chercher un serveur"/>
+              </Grid>
+            </Border>
+            <Button x:Name="BtnSrvRefresh" Style="{StaticResource Btn}" Content="Actualiser"/>
+          </StackPanel>
+        </Grid>
+        <Border x:Name="SrvGet" Grid.Row="2" Visibility="Collapsed" Margin="0,0,0,12" Background="#1D1A33" BorderBrush="#8B7CF6" BorderThickness="1" CornerRadius="12" Padding="16,10">
+          <Grid>
+            <StackPanel VerticalAlignment="Center" Margin="0,0,220,0">
+              <TextBlock Text="AmericasM n'est pas installé" FontSize="14" FontWeight="SemiBold"/>
+              <TextBlock FontSize="12" Foreground="#B9C0D4" TextWrapping="Wrap" Margin="0,2,0,0" Text="C'est un programme à part, qui fait jouer à plusieurs. Nuance ne le télécharge pas : le bouton ouvre sa page. Une fois installé, appuie sur Actualiser."/>
+            </StackPanel>
+            <Button x:Name="BtnGetAmericasM" Style="{StaticResource Play}" Content="Ouvrir sa page" FontSize="14" Padding="20,9" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+          </Grid>
+        </Border>
+        <ScrollViewer x:Name="SrvScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+          <ScrollViewer.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource FineScroll}"/></ScrollViewer.Resources>
+          <StackPanel x:Name="SrvList"/>
+        </ScrollViewer>
+        <TextBlock Grid.Row="4" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,12,0,0"
+                   Text="Rejoindre ouvre AmericasM, qui lance le jeu avec ses propres réglages : le moteur et la qualité choisis dans Nuance ne servent pas ici."/>
+      </Grid>
+    </Border>
 
     <!-- bas : dossier du jeu + actions (les rares dans « Plus ») ; JOUER dans sa propre colonne -->
     <Grid Grid.Row="4" Margin="0,20,0,0">
